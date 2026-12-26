@@ -1,0 +1,9 @@
+node_modules/
+artifacts/
+*.xlsx
+*.csv
+*.json
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/tests/fixtures/*.csv

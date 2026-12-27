@@ -1,6 +1,7 @@
 import {
   $,
   $$,
+  icon,
   esc,
   badge,
   pct,
@@ -49,10 +50,20 @@ export function detail(app, t, opener) {
       .map((x) => "後続 " + x.key),
   ].filter(Boolean);
   const dates = t.start && t.due ? t.start + " ～ " + t.due : "日程未設定";
+  function highlight(taskId) {
+    if (taskId) box.dataset.task = taskId;
+    else delete box.dataset.task;
+    $$(".gridRow,.riskRow").forEach((row) => {
+      const id = row.dataset.task || app.rows[row.dataset.index]?.task?.taskId;
+      if (taskId && taskId === id) row.setAttribute("aria-current", "true");
+      else row.removeAttribute("aria-current");
+    });
+  }
+  highlight(t.taskId);
   box.hidden = false;
-  box.innerHTML = `<div id="handle"></div><div class="head row"><strong>${esc(t.key)}</strong>${badge(t)}<span class="spacer"></span><button id="prev" ${idx <= 0 ? "disabled" : ""}>↑</button><button id="next" ${idx < 0 || idx >= rows.length - 1 ? "disabled" : ""}>↓</button><button id="full">拡大</button><button id="closeDetail" aria-label="詳細を閉じる">×</button></div>
+  box.innerHTML = `<div id="handle"></div><div class="head row"><strong>${esc(t.key)}</strong>${badge(t)}<span class="spacer"></span><button class="plain iconButton" id="prev" aria-label="前の課題" title="前の課題" ${idx <= 0 ? "disabled" : ""}>${icon("up")}</button><button class="plain iconButton" id="next" aria-label="次の課題" title="次の課題" ${idx < 0 || idx >= rows.length - 1 ? "disabled" : ""}>${icon("down")}</button><button class="plain iconButton" id="full"></button><button class="plain iconButton" id="closeDetail" aria-label="詳細を閉じる" title="詳細を閉じる">${icon("dismiss")}</button></div>
  <div class="detailBody"><h2>${esc(t.title)}</h2><p>${esc(t.rawStatus)} ・ ${labels[t.status]}　優先度 ${esc(dimension(t, "priority").join("・") || "未設定")}</p>
- <div class="row"><button id="copyKey">番号コピー</button><button id="copyUrl" ${link ? "" : "disabled"}>URL コピー</button>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">元チケット ↗</a>` : ""}</div>
+ <div class="row"><button id="copyKey">${icon("copy")}番号コピー</button><button id="copyUrl" ${link ? "" : "disabled"}>${icon("link")}URL コピー</button>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">元チケット ${icon("external")}</a>` : ""}</div>
  <h3>説明</h3><pre>${esc(text(d?.description))}</pre>
  <details><summary>基本属性・分類</summary>${table(["属性", "値"], [...Object.entries(dimensions).map(([k, v]) => [v, dimension(t, k).join("・") || "未設定"]), ["登録者", t.author], ["登録", t.createdRaw || t.created], ["更新", t.updatedRaw || t.updated], ["実着手", t.started], ["実完了", t.closed], ["完了理由", t.resolution], ...Object.entries(t.rawHours || {}).map(([k, h]) => [k, h.value + (h.rounded ? "（秒に丸め）" : "")])])}</details>
  <h3>日程と工数</h3>${table(
@@ -109,7 +120,7 @@ export function detail(app, t, opener) {
  <p>登録進捗 ${pct(t.progressBp == null ? null : t.progressBp / 10000)}　登録残工数 ${hours(t.remainingSec)}　${ad.effectiveAt ? "補正日 " + dateTime(ad.effectiveAt) : ""}</p>
  <fieldset ${enabled ? "" : "disabled"}><div class="form two">${input("adjustP", "補正進捗 %", ad.progressBp == null ? "" : ad.progressBp / 100, "number", 'min="0" max="100" step=".01"')}${input("adjustR", "補正残工数 h", ad.remainingSec == null ? "" : ad.remainingSec / 3600, "number", 'min="0" step="any"')}${input("why", "補正根拠（私用）", ad.reason)}${input("cause", "起因", ad.cause)}${input("delayReason", "遅延理由（報告用）", ad.delayReason)}${input("block", "ブロック状況", ad.block ?? t.block)}</div>
  <label>個人メモ<textarea id="memo" rows="3">${esc(ad.memo)}</textarea></label>
- <div class="row"><button id="resetAdj">補正・メモを解除</button><button id="saveAdj" class="primary">補正を適用</button></div></fieldset>
+ <div class="row"><button id="saveAdj" class="primary">補正を適用</button><button id="resetAdj">補正・メモを解除</button></div></fieldset>
  ${enabled ? "" : "最新の観測・設定で編集できます"}</details>
  <h3>関連情報</h3><p>${esc(related.join(" / "))}　${d ? "最新詳細 " + dateTime(d.observedAt, a.c.timeZone) : ""}</p>
  ${Object.entries({
@@ -136,6 +147,7 @@ export function detail(app, t, opener) {
  )}</details></div>`;
   box.scrollTop = 0;
   $("#closeDetail").onclick = () => {
+    highlight(null);
     box.hidden = true;
     box.onkeydown = null;
     box.innerHTML = "";
@@ -143,7 +155,18 @@ export function detail(app, t, opener) {
   };
   $("#prev").onclick = () => adjacent(-1);
   $("#next").onclick = () => adjacent(1);
-  $("#full").onclick = () => box.classList.toggle("full");
+  const updateSizeButton = () => {
+    const full = box.classList.contains("full");
+    const button = $("#full");
+    button.title = full ? "元の幅に戻す" : "全幅で表示";
+    button.setAttribute("aria-label", button.title);
+    button.innerHTML = icon(full ? "minimize" : "maximize");
+  };
+  updateSizeButton();
+  $("#full").onclick = () => {
+    box.classList.toggle("full");
+    updateSizeButton();
+  };
   $("#handle").onpointerdown = (e) => {
     const h = e.target;
     h.setPointerCapture(e.pointerId);

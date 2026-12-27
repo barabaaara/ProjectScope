@@ -11,6 +11,7 @@ import {
   $$,
   input,
   select,
+  icon,
   check,
   yes,
   val,
@@ -211,12 +212,12 @@ export function exportDialog(app) {
  ${select("outPlan", "計画版", planOptions(p), app.a.plan?.planId)}
  ${input("outFrom", "期間開始", v.from, "date")}${input("outTo", "期間終了", v.to, "date")}${select("outUnit", "単位", units, v.unit)}
  ${select("outSort", "並び順", orderFields, v.sort)}${select("outGroup", "分類", groups, v.group)}${select("paper", "横向き", { A4: "A4", A3: "A3" })}</div>
- <div class="row">${check("outDesc", "降順", v.desc)}${check("completed", "完了含む", true)}${check("hiddenRows", "折りたたみ含む", true)}${check("outLight", "イナズマ線", v.light)}${check("outBase", "当初計画", v.base)}${check("outForecast", "予測", v.predict)}${check("links", "チケットリンク")}</div>
- <div class="row">${sheets.map((k, i) => check("sheet" + i, k, true)).join("")}</div>
+ <h4>表示オプション</h4><div class="row">${check("outDesc", "降順", v.desc)}${check("completed", "完了含む", true)}${check("hiddenRows", "折りたたみ含む", true)}${check("outLight", "イナズマ線", v.light)}${check("outBase", "当初計画", v.base)}${check("outForecast", "予測", v.predict)}${check("links", "チケットリンク")}</div>
+ <h4>出力シート</h4><div class="row">${sheets.map((k, i) => check("sheet" + i, k, true)).join("")}</div>
  <details><summary>一覧の追加列</summary><div class="row">${check("parentField", "親・分類", true)}${check("planField", "比較計画", true)}${check("datesField", "実着手・完了・予測", true)}</div></details>
  ${input("outName", "ファイル名", "ProjectScope_" + p.project.name + "_" + app.a.date)}
  <p>説明・コメント・私的メモ・試算は含みません。遅延理由（報告用）と起因は遅延一覧に含みます。</p><div class="info" id="outInfo"></div>`,
-    '<button class="primary" id="generate">生成して保存</button>',
+    `<button class="primary" id="generate">${icon("download")}生成して保存</button>`,
   );
   let selection;
   function update() {

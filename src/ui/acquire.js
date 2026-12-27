@@ -1,6 +1,8 @@
 import {
   $,
   $$,
+  icon,
+  bindTabs,
   esc,
   input,
   check,
@@ -34,17 +36,19 @@ export function acquire(app, mode = "csv", file = null) {
     original = configOrDefault(p);
   const d = modal(
     "データ取得",
-    `<div class="tabs">${Object.entries({
-      csv: "CSV 取込",
-      api: "API 接続",
-      json: "案件を開く",
-    })
+    `<div class="tabs" id="methodTabs" role="tablist" aria-label="データの取得方法">${Object.entries(
+      {
+        csv: "CSV 取込",
+        api: "API 接続",
+        json: "案件を開く",
+      },
+    )
       .map(
         ([k, v]) =>
-          `<button data-method="${k}" class="${mode === k ? "active" : ""}">${v}</button>`,
+          `<button data-method="${k}" id="method-${k}" aria-controls="methodPanel" class="${mode === k ? "active" : ""}">${icon(k === "json" ? "open" : k === "api" ? "api" : "csv")}${v}</button>`,
       )
       .join("")}</div>
- <div id="source"></div><div id="job" role="status"></div><div id="step"></div>`,
+ <div id="methodPanel" role="tabpanel" aria-labelledby="method-${mode}"><div id="source"></div><div id="job" role="status"></div><div id="step"></div></div>`,
     `<button id="cancelJob" hidden>中断</button><button id="apply" class="primary" disabled>反映</button>`,
     () => {
       api = null;
@@ -121,15 +125,12 @@ export function acquire(app, mode = "csv", file = null) {
       if (token === version) busy(false);
     }
   }
-  $$(".tabs button", d).forEach(
-    (b) =>
-      (b.onclick = () => {
-        if (!running) acquire(app, b.dataset.method);
-      }),
-  );
+  bindTabs($("#methodTabs"), (b) => {
+    if (!running) acquire(app, b.dataset.method);
+  });
   if (mode === "json") {
     $("#source").innerHTML =
-      '<label class="drop">案件 JSON を選択・ドロップ<input id="file" type="file" accept=".json"></label>';
+      `<label class="drop">${icon("open")}案件 JSON を選択またはドロップ<input id="file" type="file" accept=".json"></label>`;
     const load = (f) =>
       run("形式・参照先を確認中", async (signal) => {
         const next = await readProject(f);
@@ -159,8 +160,14 @@ export function acquire(app, mode = "csv", file = null) {
  ${mode === "csv" ? input("name", "案件名", p?.project.name) + input("key", "案件識別子", src?.projectKey) + input("dataDate", "観測日", localDate(now(), original.timeZone), "date") : ""}</div><div id="method"></div>`;
   function bindFile(load) {
     $("#file").onchange = (e) => e.target.files[0] && load(e.target.files[0]);
-    $(".drop", d).ondragover = (e) => e.preventDefault();
-    $(".drop", d).ondrop = (e) => {
+    const drop = $(".drop", d);
+    drop.ondragover = (e) => {
+      e.preventDefault();
+      if (!running) drop.classList.add("dragging");
+    };
+    drop.ondragleave = () => drop.classList.remove("dragging");
+    drop.ondrop = (e) => {
+      drop.classList.remove("dragging");
       e.preventDefault();
       e.stopPropagation();
       if (!running && e.dataTransfer.files[0]) load(e.dataTransfer.files[0]);
@@ -379,7 +386,7 @@ export function acquire(app, mode = "csv", file = null) {
   }
   if (mode === "csv") {
     $("#method").innerHTML =
-      `<div class="row">${select("encoding", "文字コード", { auto: "自動判定", "utf-8": "UTF-8", shift_jis: "CP932" })}${input("scope", "対象範囲", "全状態")}${input("instance", "接続先（任意）", src?.instance?.startsWith("https:") ? src.instance : "", "text", 'placeholder="https://…"')}</div><label class="drop">CSV ファイルを選択・ドロップ<input id="file" type="file" accept=".csv,text/csv"></label>`;
+      `<div class="row">${select("encoding", "文字コード", { auto: "自動判定", "utf-8": "UTF-8", shift_jis: "CP932" })}${input("scope", "対象範囲", "全状態")}${input("instance", "接続先（任意）", src?.instance?.startsWith("https:") ? src.instance : "", "text", 'placeholder="https://…"')}</div><label class="drop">${icon("import")}CSV ファイルを選択またはドロップ<input id="file" type="file" accept=".csv,text/csv"></label>`;
     const projectMismatch = (key) => {
       const old = p?.snapshots
         .at(-1)

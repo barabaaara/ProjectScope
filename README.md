@@ -29,9 +29,9 @@ Backlog・Redmineの課題から、**どの作業が遅れているか、納期�
 ## 使い方
 
 1. Windows 11のMicrosoft EdgeまたはGoogle Chromeで `ProjectScope.html` を開きます。利用PCにNode.jsやWebサーバーを用意する必要はありません。
-2. BacklogまたはRedmineを選び、CSVをドラッグ＆ドロップします。接続条件を満たす現場では、APIキーを入力して直接取得する方法も選べます。
+2. 初期画面にCSVをドラッグ＆ドロップし、取得画面でBacklogまたはRedmineを選びます。「取込」から先にサービスを選ぶこともできます。接続条件を満たす現場では「API 接続」から直接取得できます。
 3. 取込件数、列と状態の対応、不足項目を確認します。合意済みの計画がある場合は、比較用の当初計画として登録します。
-4. 基準日や担当者を選び、ダッシュボード・ガントチャート・チケット一覧を切り替えて確認します。手動で補正した進捗率や残工数は元の値と区別します。
+4. 基準日や担当者を選び、左のナビゲーションでダッシュボード・ガントチャート・チケット一覧を切り替えます。画面が狭いときは左上のメニューから開きます。手動で補正した進捗率や残工数は元の値と区別します。
 5. 継続利用する場合は案件ごとのJSONを保存し、次回はそのファイルを開いてから最新の課題を取り込みます。報告用にはExcelを出力します。
 
 ### 架空のデータで試す
@@ -56,6 +56,7 @@ Backlog・Redmineの課題から、**どの作業が遅れているか、納期�
 | 領域 | 採用技術 |
 |---|---|
 | 画面・集計 | HTML、CSS、JavaScript、JSDoc |
+| 画面デザイン | [Microsoft Fluent 2](https://fluent2.microsoft.design/) の Web ライトテーマと Fluent System Icons。ビルド時に `@fluentui/tokens` の値と `src/ui/icons.js` で指定した SVG を HTML に埋め込みます。 |
 | データ取得・保存 | File API、TextDecoder、Papa Parse、Fetch API、JSON |
 | 分析グラフ・ガント | Apache ECharts、HTML／CSS、SVG |
 | Excel出力 | ExcelJS、Canvas |
@@ -79,6 +80,7 @@ npm.cmd run build
 $env:PLAYWRIGHT_BROWSERS_PATH = "$PWD\artifacts\browsers"
 node node_modules/playwright/cli.js install chromium --no-shell
 npm.cmd run browser
+npm.cmd run layout-test
 npm.cmd run api-test
 npm.cmd run bench
 npm.cmd run print-test

@@ -2,6 +2,7 @@ import {
   modal,
   $,
   $$,
+  icon,
   esc,
   input,
   select,
@@ -48,7 +49,7 @@ export function filters(app) {
      return `<label>${name}<select id="f-${k}" size="4" multiple>${["", ...values].map((x) => `<option value="${esc(x)}" ${scope.values?.[k]?.includes(x) ? "selected" : ""}>${esc(x || "未設定")}</option>`).join("")}</select></label>`;
    })
    .join("")}</div>`,
-    '<button id="clear">すべて解除</button><button id="use" class="primary">適用</button>',
+    '<button id="use" class="primary">適用</button><button id="clear">すべて解除</button>',
   );
   const use = (scope) => {
     v.scope = scope;
@@ -137,7 +138,7 @@ export function settings(app) {
    .join("")}</div>
  <h4>通知から除外する状態</h4><div class="row">${["new", "active", "review"].map((k) => check("ignore" + k, labels[k], c.ignoreStatuses?.includes(k))).join("")}</div></details>
  <details><summary>履歴・日次代表</summary>${p.snapshots.map((s, i) => `<label class="check"><input type="radio" name="rep${s.dataDate}" value="${i}" ${p.dailySelection[s.dataDate] === s.snapshotId ? "checked" : ""}>${esc([s.dataDate, s.origin, s.derivedAt ? "補正後" : "取込", dateTime(s.derivedAt || s.observedAt), s.scope.label, s.observations.length + "件"].join(" ・ "))}</label>`).join("")}</details>`,
-    '<button class="danger" id="erase">案件を消去</button><span class="spacer"></span><button class="primary" id="use">設定を保存</button>',
+    `<button class="danger plain" id="erase">${icon("delete")}案件を消去</button><span class="spacer"></span><button class="primary" id="use">${icon("save")}設定を保存</button>`,
   );
   let n = 0;
   function add(m) {

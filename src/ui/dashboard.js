@@ -8,6 +8,8 @@ import {
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import {
+  icon,
+  bindTabs,
   esc,
   $,
   $$,
@@ -44,30 +46,115 @@ export const tabs = {
   history: "履歴",
 };
 const chartList = [];
+const chartSize = new ResizeObserver((entries) => {
+  for (const entry of entries) {
+    const chart = charts.getInstanceByDom(
+      /** @type {HTMLElement} */ (entry.target),
+    );
+    if (
+      chart &&
+      (chart.getWidth() !== entry.target.clientWidth ||
+        chart.getHeight() !== entry.target.clientHeight)
+    )
+      chart.resize();
+  }
+});
 export function dispose() {
+  chartSize.disconnect();
   chartList.splice(0).forEach((c) => c.dispose());
 }
-window.addEventListener("resize", () => chartList.forEach((c) => c.resize()));
 function plot(id, names, series, onClick, bar = false, date = false) {
-  const chart = charts.init($("#" + id));
+  const element = $("#" + id);
+  const chart = charts.init(element);
+  chartSize.observe(element);
+  const style = getComputedStyle(element);
+  const token = (name) => style.getPropertyValue("--" + name).trim();
+  const counts = id === "breakdown";
+  if (counts) {
+    element.setAttribute("role", "img");
+    element.setAttribute(
+      "aria-label",
+      names.map((name, i) => name + " " + series[0][1][i] + " 件").join("、"),
+    );
+  }
+  const palette = [
+    "brand",
+    "colorPaletteTealBorderActive",
+    "colorPaletteLavenderBorderActive",
+    "colorPaletteMarigoldForeground2",
+  ].map(token);
   chartList.push(chart);
   const option = {
-    color: ["#2c66cc", "#0e9b89", "#ea8350", "#8766ce"],
-    grid: { left: date ? 96 : 60, right: 27, top: 44, bottom: 52 },
+    animation: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+    animationDuration: 220,
+    animationDurationUpdate: 160,
+    textStyle: { fontFamily: style.fontFamily, color: token("secondary") },
+    color: counts
+      ? [
+          "colorNeutralForeground4",
+          "brand",
+          "colorPaletteLavenderBorderActive",
+          "colorStatusSuccessBackground3",
+          "colorPaletteMarigoldForeground2",
+        ].map(token)
+      : palette,
+    grid: {
+      left: date ? 96 : 44,
+      right: 24,
+      top: counts ? 28 : 48,
+      bottom: counts ? 36 : 60,
+    },
     tooltip: { trigger: "axis", renderMode: "richText", confine: true },
-    legend: { top: 0, icon: "roundRect" },
-    dataZoom: [{ type: "inside" }, { type: "slider", height: 12, bottom: 5 }],
-    xAxis: { type: "category", data: names, axisLabel: { hideOverlap: true } },
+    legend: {
+      show: !counts,
+      top: 4,
+      icon: "circle",
+      itemWidth: 10,
+      itemHeight: 10,
+      textStyle: { color: token("secondary") },
+    },
+    dataZoom: counts
+      ? []
+      : [
+          { type: "inside" },
+          {
+            type: "slider",
+            height: 12,
+            bottom: 8,
+            borderColor: token("line"),
+            fillerColor: token("colorBrandBackground2Hover"),
+          },
+        ],
+    xAxis: {
+      type: "category",
+      data: names,
+      axisLine: { lineStyle: { color: token("line") } },
+      axisTick: { show: false },
+      axisLabel: { color: token("secondary"), hideOverlap: true, margin: 12 },
+    },
     yAxis: {
       type: "value",
       scale: date,
-      axisLabel: { formatter: (x) => (date ? iso(Math.round(x)) : fmt(x, 1)) },
+      minInterval: counts ? 1 : undefined,
+      splitLine: { lineStyle: { color: token("subtle-line") } },
+      axisLabel: {
+        color: token("muted"),
+        formatter: (x) => (date ? iso(Math.round(x)) : fmt(x, counts ? 0 : 1)),
+      },
     },
     series: series.map(([name, data]) => ({
       name,
       data,
       type: bar ? "bar" : "line",
-      barMaxWidth: 38,
+      colorBy: counts ? "data" : "series",
+      label: {
+        show: counts,
+        position: "top",
+        color: token("text"),
+        fontWeight: 600,
+      },
+      itemStyle: bar ? { borderRadius: [4, 4, 0, 0] } : {},
+      barMaxWidth: 44,
       symbolSize: 8,
       connectNulls: false,
       tooltip: date
@@ -78,6 +165,18 @@ function plot(id, names, series, onClick, bar = false, date = false) {
   chart.setOption(option);
   chart.on("click", (e) => onClick(e.dataIndex, e.seriesIndex));
 }
+const metricIcons = {
+  予定進捗: "target",
+  実績進捗: "progress",
+  進捗乖離: "graph",
+  件数進捗: "success",
+  SPI: "gauge",
+  CPI: "gauge",
+  期限超過: "late",
+  着手遅延: "clock",
+  不足工数: "time",
+  予測遅延: "forecast",
+};
 const panel = (title, html) =>
   `<section class="card"><h3>${esc(title)}</h3>${html}</section>`;
 const chart = (id) => `<div class="chart" id="${id}"></div>`;
@@ -138,19 +237,19 @@ export function dashboard(app) {
     bindings = [];
   const drill = (name, list, value, cls = "") => {
     const id = bindings.push(() => app.drill(list, name)) - 1;
-    return `<button class="kpi ${cls}" data-drill="${id}"><span>${esc(name)}</span><strong>${esc(value)}</strong></button>`;
+    return `<button class="kpi ${cls}" data-drill="${id}"><span>${metricIcons[name] ? icon(metricIcons[name]) : ""}${esc(name)}</span><strong>${esc(value)}</strong></button>`;
   };
   const kpis = (arr) =>
     '<div class="kpis">' +
     arr.map((x) => drill(x[0], x[1], x[2], x[3])).join("") +
     "</div>";
   const prev = comparison(p, a, v.compare);
-  const reasons = `<p class="hint">EVM ${m.ready.length} / ${a.population} 件 ${m.partial ? "（部分集計・参考値）" : ""}　実績工数あり ${m.ready.filter((t) => t.actualSec != null).length} 件　計画 ${c.modes.planned === "due" ? "期限一括" : "営業日均等"}　未分類 ${m.set.filter((t) => t.status === "unknown").length} 件　未観測・対象外等 ${a.absent.length} 件<br>— は対象なし・必要項目不足または分母ゼロ。${esc(load.reason)}　${c.calendar.holidays?.length ? "" : "祝日未登録"}　${esc(a.snap.completeness === "complete" ? "" : a.snap.completeness)}</p>`;
+  const reasons = `<p class="hint">${icon("info")}<span>EVM ${m.ready.length} / ${a.population} 件 ${m.partial ? "（部分集計・参考値）" : ""}　実績工数あり ${m.ready.filter((t) => t.actualSec != null).length} 件　計画 ${c.modes.planned === "due" ? "期限一括" : "営業日均等"}　未分類 ${m.set.filter((t) => t.status === "unknown").length} 件　未観測・対象外等 ${a.absent.length} 件<br>— は対象なし・必要項目不足または分母ゼロ。${esc(load.reason)}　${c.calendar.holidays?.length ? "" : "祝日未登録"}　${esc(a.snap.completeness === "complete" ? "" : a.snap.completeness)}</span></p>`;
   if (home || page === "progress" || page === "evm") {
     cards.push(
       kpis([
         ["予定進捗", m.ready, pct(m.planned)],
-        ["実績進捗", m.ready, pct(m.actual)],
+        ["実績進捗", m.ready, pct(m.actual), "blue"],
         [
           "進捗乖離",
           m.ready,
@@ -161,9 +260,24 @@ export function dashboard(app) {
         ["SPI", m.ready, fmt(m.spi, 2)],
         ["CPI", m.ready, fmt(m.cpi, 2)],
         ["期限超過", m.late, m.late.length + " 件", m.late.length ? "red" : ""],
-        ["着手遅延", m.startLate, m.startLate.length + " 件"],
-        ["不足工数", current, hours(load.shortage)],
-        ["予測遅延", current, fmt(load.delay, 0, " 日")],
+        [
+          "着手遅延",
+          m.startLate,
+          m.startLate.length + " 件",
+          m.startLate.length ? "warning" : "",
+        ],
+        [
+          "不足工数",
+          current,
+          hours(load.shortage),
+          load.shortage > 0 ? "red" : "",
+        ],
+        [
+          "予測遅延",
+          current,
+          fmt(load.delay, 0, " 日"),
+          load.delay > 0 ? "red" : "",
+        ],
       ]),
     );
     cards.push(reasons);
@@ -181,7 +295,7 @@ export function dashboard(app) {
     }
     if (home || page === "progress") {
       cards.push(
-        `<div class="split">${panel("進捗の内訳　・　" + m.done.length + " / " + a.population + " 件完了", chart("breakdown"))}${panel("確認が必要な課題", riskList(home ? 6 : 12))}</div>`,
+        `<div class="split">${panel("進捗の内訳　" + m.done.length + " / " + a.population + " 件完了", chart("breakdown"))}${panel("確認が必要な課題", riskList(home ? 6 : 12))}</div>`,
       );
       callbacks.push(() => {
         const data = Object.entries(labels).filter(([k]) => k !== "excluded");
@@ -247,7 +361,7 @@ export function dashboard(app) {
       ];
       cards.push(
         panel(
-          "システム別　・　複数分類は重複あり",
+          "システム別（複数分類は重複あり）",
           table(
             ["システム", "対象", "予定", "実績", "EVM 採用", "期限超過"],
             systems.map((k) => {
@@ -374,7 +488,7 @@ export function dashboard(app) {
         `<p class="info">${trial ? "試算中 ・ " : ""}最新所属 ${current.length} 件　${date} 終業後から均等分担を仮定。スキル・教育・依存・外部待ちは未反映です。追加換算は標準 6h/日。試算は JSON・Excel に保存されません。</p>
   <div class="form">${input("count", "増員数", s.count ?? 0, "number", 'min="0" max="500"')}${input("support", "支援開始", s.from || addDays(date, 1), "date")}${input("seconds", "1人あたり h/日", s.seconds == null ? 6 : s.seconds / 3600, "number", 'min="0" max="24" step="any"')}${input("rate", "稼働 %", (s.rate ?? 10000) / 100, "number", 'min="0" max="100" step=".01"')}
   ${input("remain", "全体残 h（任意）", s.remaining == null ? "" : s.remaining / 3600, "number", 'min="0" step="any"')}${input("trialDate", "納期", s.deadline || load.deadline, "date")}${select("src", "移管元", opts, s.source)}${select("dest", "移管先", { ...opts, "支援 1": "支援 1（増員時）" }, s.target)}${input("move", "移管 h", (s.move || 0) / 3600, "number", 'min="0" step="any"')}</div>
-  <div class="row"><button id="simulate" class="primary">試算する</button><button id="undo">元に戻す</button></div>`,
+  <div class="row"><button id="simulate" class="primary">${icon("simulate")}試算する</button><button id="undo">${icon("undo")}元に戻す</button></div>`,
       ),
     );
     cards.push(
@@ -735,21 +849,24 @@ export function dashboard(app) {
   $("#main").innerHTML =
     (home
       ? ""
-      : `<div class="tabs">${Object.entries(tabs)
+      : `<div class="tabs" id="analysisTabs" role="tablist" aria-label="分析の種類">${Object.entries(
+          tabs,
+        )
           .map(
             ([k, x]) =>
-              `<button data-tab="${k}" class="${v.tab === k ? "active" : ""}">${x}</button>`,
+              `<button id="tab-${k}" aria-controls="analysisPanel" data-tab="${k}" class="${v.tab === k ? "active" : ""}">${x}</button>`,
           )
-          .join("")}</div>`) + cards.join("");
-  $$("[data-tab]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        v.tab = b.dataset.tab;
-        app.render();
-      }),
-  );
+          .join("")}</div>`) +
+    (home
+      ? cards.join("")
+      : `<div id="analysisPanel" role="tabpanel" aria-labelledby="tab-${v.tab}">${cards.join("")}</div>`);
+  if (!home)
+    bindTabs($("#analysisTabs"), (b) => {
+      v.tab = b.dataset.tab;
+      app.render();
+    });
   $$("[data-drill]").forEach((b) => (b.onclick = bindings[+b.dataset.drill]));
-  $$("[data-task]").forEach(
+  $$(".riskRow[data-task]").forEach(
     (b) => (b.onclick = () => app.detail(a.index.get(b.dataset.task), b)),
   );
   callbacks.forEach((fn) => fn());

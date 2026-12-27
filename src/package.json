@@ -11,6 +11,7 @@
     "check": "tsc -p tsconfig.json",
     "test": "node --test tests/*.test.js",
     "browser": "node tests/browser.mjs",
+    "layout-test": "node tests/layout.mjs",
     "bench": "node tests/bench.mjs",
     "api-test": "node tests/api-browser.mjs",
     "print-test": "node tests/print.mjs",
@@ -25,6 +26,8 @@
     "process": "0.11.10"
   },
   "devDependencies": {
+    "@fluentui/svg-icons": "1.1.348",
+    "@fluentui/tokens": "1.0.0-alpha.25",
     "@types/papaparse": "5.5.3",
     "esbuild": "0.28.2",
     "iconv-lite": "0.7.3",

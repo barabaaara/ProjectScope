@@ -1,4 +1,5 @@
 import {
+  icon,
   esc,
   $,
   $$,
@@ -39,10 +40,16 @@ export const columnDefaults = (gantt) =>
     ? ["key", "title", "assigneeId", "r"]
     : Object.keys(orderFields).slice(0, 12).concat("level");
 const H = 32;
+let sizeObserver;
+export function disposeGrid() {
+  sizeObserver?.disconnect();
+  sizeObserver = null;
+}
 function cell(t, k) {
   if (k === "r") return pct(t.r);
   if (["estimateSec", "actualSec", "remaining"].includes(k)) return hours(t[k]);
-  if (k === "status") return labels[t.status];
+  if (k === "status")
+    return `<span class="status ${esc(t.status)}">${esc(labels[t.status])}</span>`;
   if (k === "level") return badge(t);
   return esc(displayValue(t, k)) || (t[k] === 0 ? "0" : "—");
 }
@@ -63,11 +70,11 @@ export function grid(app, gantt) {
   const selected = new Map(line.map((r, i) => [r.rowId, i]));
   const template = cols.map((k) => width(k) + "px").join(" ");
   const xref = gantt ? scale.x(day(a.date) + 1) * w : 0;
-  main.innerHTML = `<div class="row tools">${select("group", "分類", groups, v.group)}${check("tree", "親子", v.tree)}<button id="columns">表示列・幅</button><button id="expand">全展開</button>
- ${gantt ? `${input("from", "開始", v.from, "date")}${input("to", "終了", v.to, "date")}${select("unit", "単位", units, v.unit)}${select("zoom", "倍率", { 60: "60%", 80: "80%", 100: "100%", 125: "125%", 150: "150%" }, v.zoom)}<button id="today">本日へ</button>` : ""}</div>
- ${gantt ? `<div class="row legend">${check("light", "イナズマ線（営業日均等）", v.light)}${check("base", "当初計画", v.base)}${check("predict", "完了予測", v.predict)}${check("dep", "依存関係", v.dep)}<span>♦ マイルストーン　<span class="blue">━ 最新・進捗</span>　<span class="red">┃ 基準日${today === a.date ? "・本日" : ""}</span>　灰色 休日　◀▶ 期間外</span></div>` : ""}
+  main.innerHTML = `<div class="row tools">${select("group", "分類", groups, v.group)}${check("tree", "親子", v.tree)}<button id="columns">${icon("columns")}表示列・幅</button><button id="expand" class="plain">${icon("expand")}全展開</button>
+ ${gantt ? `${input("from", "開始", v.from, "date")}${input("to", "終了", v.to, "date")}${select("unit", "単位", units, v.unit)}${select("zoom", "倍率", { 60: "60%", 80: "80%", 100: "100%", 125: "125%", 150: "150%" }, v.zoom)}<button id="today" class="plain">${icon("today")}本日へ</button>` : ""}</div>
+ ${gantt ? `<div class="row legend">${check("light", "イナズマ線（営業日均等）", v.light)}${check("base", "当初計画", v.base)}${check("predict", "完了予測", v.predict)}${check("dep", "依存関係", v.dep)}<span class="key milestone">マイルストーン</span><span class="key latest">最新・進捗</span><span class="key reference">基準日${today === a.date ? "・本日" : ""}</span><span class="key holiday">休日</span><span>◀ ▶ 期間外</span></div>` : ""}
  <div class="grid" tabindex="0" aria-label="${gantt ? "ガントチャート" : "チケット一覧"}"><div style="width:${left + tw}px">
- <div class="gridHead"><div class="cells" style="grid-template-columns:${template}">${cols.map((k) => `<button data-sort="${k}">${orderFields[k]}${v.sort === k ? (v.desc ? " ↓" : " ↑") : ""}<i data-width="${k}"></i></button>`).join("")}</div>
+ <div class="gridHead"><div class="cells" style="grid-template-columns:${template}">${cols.map((k) => `<button data-sort="${k}" title="${orderFields[k]}"><span>${orderFields[k]}</span>${v.sort === k ? (v.desc ? " ↓" : " ↑") : ""}<i data-width="${k}"></i></button>`).join("")}</div>
  ${gantt ? `<div class="dates" style="width:${tw}px">${scale.cols.map((c) => `<div class="${!a.cal.work(c.a) && v.unit === "day" ? "holiday" : ""} ${c.a <= day(today) && day(today) < c.b ? "today" : ""} ${c.a <= day(a.date) && day(a.date) < c.b ? "asOf" : ""}" style="width:${w}px" title="${c.label} ～ ${iso(c.b - 1)}">${v.unit === "day" ? c.label.slice(5, 7) + "<br>" + c.label.slice(8) : v.unit === "week" ? c.label.slice(5) + " 週" : c.label.slice(0, 7)}</div>`).join("")}</div>` : ""}</div>
  <div id="body" style="height:${rows.length * H}px"></div></div>${rows.length ? "" : '<p class="empty">該当する課題はありません</p>'}</div>`;
   const el = $(".grid"),
@@ -75,29 +82,32 @@ export function grid(app, gantt) {
   const sticky = () =>
     el.classList.toggle("sticky", gantt && left < el.clientWidth - 130);
   sticky();
-  let last = -1,
+  let lastStart = -1,
+    lastEnd = -1,
     request;
   function paint() {
     const first = Math.max(0, Math.floor(el.scrollTop / H) - 6),
       end = Math.min(first + Math.ceil(el.clientHeight / H) + 14, line.length);
-    if (last === first) return;
-    last = first;
+    if (lastStart === first && lastEnd === end) return;
+    lastStart = first;
+    lastEnd = end;
     const visible = line.slice(first, end);
+    const currentTask = $("#detail").dataset.task;
     const html = visible
       .map((r, j) => {
         const t = r.task;
         const toggle = r.branch
-          ? `<button class="twist" data-toggle="${first + j}">${v.collapsed.has(r.rowId) ? "▸" : "▾"}</button>`
+          ? `<button class="twist" aria-label="階層の切り替え" aria-expanded="${!v.collapsed.has(r.rowId)}" data-toggle="${first + j}">${icon(v.collapsed.has(r.rowId) ? "right" : "down")}</button>`
           : "";
         const cells = t
           ? cols
               .map(
                 (k, i) =>
-                  `<span title="${esc(k === "r" ? t.source + " " + t.line.reason : k === "level" ? t.risk : displayValue(t, k))}" style="${i ? "" : "padding-left:" + Math.min(70, 5 + 14 * r.depth) + "px"}">${!i ? toggle + (r.reference ? "↳ " : "") : ""}${cell(t, k)}</span>`,
+                  `<span data-field="${k}" title="${esc(k === "r" ? t.source + " " + t.line.reason : k === "level" ? t.risk : displayValue(t, k))}" style="${i ? "" : "padding-left:" + Math.min(70, 12 + 16 * r.depth) + "px"}">${!i ? toggle + (r.reference ? "↳ " : "") : ""}${cell(t, k)}</span>`,
               )
               .join("")
           : `<span style="grid-column:1/-1">${toggle}${esc(r.label)}</span>`;
-        return `<div class="gridRow ${t ? "" : "section"}" role="button" tabindex="0" data-index="${first + j}" style="top:${(first + j) * H}px"><div class="cells" style="grid-template-columns:${template}">${cells}</div>${gantt && t ? `<div class="bars" style="width:${tw}px" title="${esc([t.key, t.start, t.due, pct(t.r), t.source, t.line.reason].join(" "))}">${bars(r)}</div>` : ""}</div>`;
+        return `<div class="gridRow ${t ? "" : "section"}" role="button" tabindex="0" ${t && t.taskId === currentTask ? 'aria-current="true"' : ""} data-index="${first + j}" style="top:${(first + j) * H}px"><div class="cells" style="grid-template-columns:${template}">${cells}</div>${gantt && t ? `<div class="bars" style="width:${tw}px" title="${esc([t.key, t.start, t.due, pct(t.r), t.source, t.line.reason].join(" "))}">${bars(r)}</div>` : ""}</div>`;
       })
       .join("");
     body.innerHTML = html + (gantt ? overlay(visible, first, end) : "");
@@ -125,12 +135,12 @@ export function grid(app, gantt) {
       lines = "";
     for (const c of scale.cols) {
       if (v.unit === "day" && !a.cal.work(c.a))
-        bg += `<rect x="${c.i * w}" width="${w}" height="100%" fill="#eef2f6"/>`;
-      bg += `<path d="M${c.i * w} 0v${h}" stroke="#e8edf3"/>`;
+        bg += `<rect x="${c.i * w}" width="${w}" height="100%" fill="var(--canvas)"/>`;
+      bg += `<path d="M${c.i * w} 0v${h}" stroke="var(--subtle-line)"/>`;
     }
     if (today !== a.date)
-      lines += `<path stroke="#0f917f" stroke-dasharray="3 3" d="M${scale.x(day(today) + 1) * w} 0v${h}"/>`;
-    lines += `<path stroke="#de4e4e" stroke-width="1.5" d="M${xref} 0v${h}"/>`;
+      lines += `<path stroke="var(--colorPaletteTealBorderActive)" stroke-dasharray="3 3" d="M${scale.x(day(today) + 1) * w} 0v${h}"/>`;
+    lines += `<path stroke="var(--colorStatusDangerBorderActive)" stroke-width="1.5" d="M${xref} 0v${h}"/>`;
     for (
       let i = Math.max(first - 1, 0);
       i < Math.min(line.length, end + 1);
@@ -141,18 +151,18 @@ export function grid(app, gantt) {
       if (v.light && r.point != null) {
         const x = r.point * w;
         if (prev?.point != null)
-          lines += `<path d="M${prev.point * w} ${y(i - 1)}L${x} ${y(i)}" stroke="#ec5d27" stroke-width="2"/>`;
+          lines += `<path d="M${prev.point * w} ${y(i - 1)}L${x} ${y(i)}" stroke="var(--colorStatusWarningBackground3)" stroke-width="2"/>`;
         lines +=
           x < 0 || x > tw
-            ? `<path fill="#ec5d27" d="M${x < 0 ? 0 : tw} ${y(i)}l${x < 0 ? 7 : -7} -5v10z"/>`
-            : `<circle cx="${x}" cy="${y(i)}" r="3.5" fill="#ec5d27" stroke="white"/>`;
+            ? `<path fill="var(--colorStatusWarningBackground3)" d="M${x < 0 ? 0 : tw} ${y(i)}l${x < 0 ? 7 : -7} -5v10z"/>`
+            : `<circle cx="${x}" cy="${y(i)}" r="3.5" fill="var(--colorStatusWarningBackground3)" stroke="white"/>`;
       }
       if (v.dep && r.bar)
         for (const id of r.task.dependsOn || []) {
           const n = selected.get(id),
             target = line[n];
           if (target?.bar && n >= first && n < end)
-            lines += `<path stroke="#4c5e78" marker-end="url(#arrow)" d="M${target.bar[1] * w} ${y(n)}h7V${y(i)}H${r.bar[0] * w}"/>`;
+            lines += `<path stroke="var(--secondary)" marker-end="url(#arrow)" d="M${target.bar[1] * w} ${y(n)}h7V${y(i)}H${r.bar[0] * w}"/>`;
         }
     }
     const svg = (content, z) =>
@@ -160,7 +170,7 @@ export function grid(app, gantt) {
     return (
       svg(bg, 0) +
       svg(
-        '<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="#4c5e78" d="M0 0L6 3L0 6Z"/></marker></defs>' +
+        '<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="var(--secondary)" d="M0 0L6 3L0 6Z"/></marker></defs>' +
           lines,
         2,
       )
@@ -170,6 +180,12 @@ export function grid(app, gantt) {
     cancelAnimationFrame(request);
     request = requestAnimationFrame(paint);
   };
+  // The workspace can change width without a window resize (navigation).
+  sizeObserver = new ResizeObserver(() => {
+    sticky();
+    paint();
+  });
+  sizeObserver.observe(el);
   const pos = v.positions[id] || {};
   el.scrollTop = pos.top || 0;
   el.scrollLeft = pos.left || 0;
@@ -185,7 +201,10 @@ export function grid(app, gantt) {
     } else app.detail(row.task, el);
   };
   body.onkeydown = (e) => {
-    if (e.key === "Enter" && e.target.matches(".gridRow")) e.target.click();
+    if (["Enter", " "].includes(e.key) && e.target.matches(".gridRow")) {
+      e.preventDefault();
+      e.target.click();
+    }
   };
   for (const k of [
     "group",
@@ -251,7 +270,7 @@ export function grid(app, gantt) {
   $("#columns").onclick = () => {
     const d = modal(
       "表示列・幅",
-      `<div class="form">${Object.entries(orderFields)
+      `<div class="form columnOptions">${Object.entries(orderFields)
         .map(
           ([k, l]) =>
             `<div class="row">${check("show" + k, l, cols.includes(k))}${input("w" + k, "px", width(k), "number", 'min="65" max="700"')}</div>`,

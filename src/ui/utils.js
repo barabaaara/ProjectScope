@@ -48,15 +48,16 @@ export const pause = () => new Promise((resolve) => setTimeout(resolve, 10));
 let toastTimer;
 export function notice(s, fail = false) {
   const n = $("#toast");
-  n.textContent = s;
   n.className = fail ? "error" : "";
+  n.innerHTML =
+    icon(fail ? "error" : "success") + "<span>" + esc(s) + "</span>";
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (n.textContent = ""), 6000);
 }
 export function modal(title, content, actions = "", onclose = () => {}) {
   const d = $("#dialog");
   d.onclose = null;
-  d.innerHTML = `<div class="row head"><h2>${esc(title)}</h2><button class="plain close" aria-label="閉じる">×</button></div><div class="body">${content}</div><div id="error" role="alert"></div><div class="row foot"><button class="close">閉じる</button>${actions}</div>`;
+  d.innerHTML = `<div class="row head"><h2 id="dialogTitle">${esc(title)}</h2><button class="plain close iconButton" aria-label="閉じる">${icon("dismiss")}</button></div><div class="body">${content}</div><div id="error" role="alert"></div><div class="row foot">${actions}<button class="close">閉じる</button></div>`;
   $$(".close", d).forEach((b) => (b.onclick = () => d.close()));
   d.onclose = () => {
     if (d.open) return;
@@ -95,24 +96,37 @@ export const groups = {
   phase: "工程",
   assigneeId: "担当者",
 };
-const paths = {
-  home: "M3 3h7v10H3zM14 3h7v6h-7zM14 13h7v8h-7zM3 17h7v4H3z",
-  gantt: "M3 3v18h18M7 6h6v2H7zM10 11h8v2h-8zM15 16h6v2h-6z",
-  list: "M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11",
-  graph: "M3 3v18h18M6 15l5-6 4 3 6-8",
-  users:
-    "M15 20v-2a6 6 0 00-12 0v2M12.5 7a3.5 3.5 0 11-7 0 3.5 3.5 0 117 0M16 4a3 3 0 010 6m1 3q4 1 4 7",
-  settings:
-    "M4 7h6m4 0h6M4 17h11m4 0h1M14 7a2 2 0 11-4 0 2 2 0 114 0M19 17a2 2 0 11-4 0 2 2 0 114 0",
-  open: "M3 19V5h7l2 3h9v11zM3 19l3-8h16l-3 8z",
-  save: "M4 3h13l4 4v14H4zM8 3v6h8V3M8 21v-7h9v7",
-  excel: "M5 3h10l5 5v13H5zM14 3v6h6M9 12l6 6m0-6l-6 6",
-  import: "M12 15V3m-5 5l5-5 5 5M4 14v6h16v-6",
-  api: "M5 15l-2 2a4 4 0 005 5l5-5a4 4 0 00-1-6M19 9l2-2a4 4 0 00-5-5l-5 5a4 4 0 001 6M8 16l8-8",
-  menu: "M3 5h18M3 12h18M3 19h18",
-  shield: "M12 2l8 3v7q0 6-8 10-8-4-8-10V5zM8 11l3 3 5-5",
-  filter: "M3 4h18l-7 9v6l-4 2v-8z",
-  refresh: "M20 11a8 8 0 10-1 5m1-12v7h-7",
-};
-export const icon = (k) =>
-  `<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`;
+/** @param {keyof typeof import("./icons.js").icons} key */
+export function icon(key) {
+  return `<svg class="icon" aria-hidden="true" width="20" height="20" fill="currentColor"><use href="#icon-${key}"/></svg>`;
+}
+
+// Tab panels are rebuilt on change. Keep focus on the active tab, including
+// when an arrow key changes the selection without a pointer click.
+export function bindTabs(root, onSelect) {
+  const buttons = $$("button", root);
+  buttons.forEach((button, i) => {
+    const selected = button.classList.contains("active");
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", String(selected));
+    button.tabIndex = selected ? 0 : -1;
+    button.onclick = () => {
+      if (selected) return;
+      onSelect(button);
+      const tab = $(`#${root.id} .active`);
+      tab.focus({ preventScroll: true });
+      tab.scrollIntoView({ inline: "nearest", block: "nearest" });
+    };
+    button.onkeydown = (event) => {
+      const index = {
+        ArrowRight: i + 1,
+        ArrowLeft: i - 1,
+        Home: 0,
+        End: buttons.length - 1,
+      }[event.key];
+      if (index == null) return;
+      event.preventDefault();
+      buttons[(index + buttons.length) % buttons.length].click();
+    };
+  });
+}

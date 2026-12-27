@@ -1,6 +1,6 @@
+import { logo, welcomeGraphic } from "../ui/brand.js";
 import {
   $,
-  $$,
   esc,
   icon,
   select,
@@ -16,11 +16,11 @@ import { acquire } from "../ui/acquire.js";
 import { dashboard, dispose } from "../ui/dashboard.js";
 import { detail } from "../ui/detail.js";
 import { settings, filters } from "../ui/settings.js";
-import { grid, columnDefaults } from "../ui/grid.js";
+import { grid, columnDefaults, disposeGrid } from "../ui/grid.js";
 import { exportDialog } from "../ui/export.js";
 import { analyze } from "../domain/analysis.js";
 import { ordered, detailMatch } from "../domain/rows.js";
-import { addDays, day, iso, axis } from "../domain/schedule.js";
+import { addDays, day } from "../domain/schedule.js";
 import { labels } from "../import/normalize.js";
 import { serializeProject } from "../output/project.js";
 import { download } from "../io/files.js";
@@ -47,33 +47,71 @@ const app = {
   detail: (t, opener) => detail(app, t, opener),
   drill,
 };
-const button = (id, k, label, cls = "") =>
-  `<button id="${id}" class="${cls}" title="${label}">${icon(k)}<span>${label}</span></button>`;
-$("#app").innerHTML =
-  `<aside><div class="brand"><svg width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="9" fill="#417df5"/><path d="M8 9h13m-9 7h14M8 23h8" stroke="white" stroke-width="4" stroke-linecap="round"/><circle cx="24" cy="23" r="3" fill="#80f1db"/></svg><b>ProjectScope</b></div>
- <div class="navlabel">ワークスペース</div>${Object.entries(pages)
-   .map(([k, l]) => button(k, k, l))
-   .join("")}
- <div class="navlabel">プロジェクト</div>${button("open", "open", "案件を開く")}${button("settings", "settings", "計画・設定")}
- <div class="spacer"></div><div class="sideFoot">${icon("shield")}<span>ローカル保存</span></div><button id="license"><span>ライセンス　v1.0.0</span></button></aside>
- <div class="workspace"><header><button id="menu" class="plain" aria-label="メニュー">${icon("menu")}</button><div id="project"></div><div class="spacer"></div>${button("refresh", "refresh", "更新")}${button("import", "import", "取込")}${button("save", "save", "保存")}${button("excel", "excel", "Excel 出力", "primary")}</header>
- <div id="controls"></div><main id="main"></main></div><div id="detail" hidden></div><dialog id="dialog"></dialog><div id="toast" role="status"></div>`;
+const button = (id, k, label, cls = "plain") =>
+  `<button id="${id}" class="${cls}" title="${label}" aria-label="${label}">${icon(k)}<span>${label}</span></button>`;
+$("#app").innerHTML = `
+ <header>
+   <button id="menu" class="plain iconButton" aria-label="ナビゲーション" aria-controls="navigation" title="ナビゲーションの切り替え">${icon("menu")}</button>
+   <div class="brand">${logo}<b>ProjectScope</b></div>
+   <div id="project"></div><div class="spacer"></div>
+   <div class="commands">
+     ${button("open", "open", "案件を開く")}
+     ${button("import", "import", "取込")}
+     ${button("refresh", "refresh", "更新")}
+     ${button("save", "save", "保存")}
+     ${button("excel", "excel", "Excel 出力", "primary")}
+   </div>
+   <button id="license" class="plain iconButton" aria-label="ライセンス" title="ライセンス　v1.0.0">${icon("info")}</button>
+ </header>
+ <nav id="navigation" aria-label="ナビゲーション">
+   <div class="navlabel">ワークスペース</div>
+   ${Object.entries(pages)
+     .map(([k, l]) => button(k, k, l))
+     .join("")}
+   <div class="spacer"></div>
+   ${button("settings", "settings", "計画・設定")}
+ </nav>
+ <div class="workspace"><div id="controls"></div><main id="main"></main></div>
+ <div id="detail" role="region" aria-label="チケット詳細" hidden></div>
+ <dialog id="dialog" aria-labelledby="dialogTitle"></dialog>
+ <div id="toast" role="status"></div>`;
+const narrow = matchMedia("(max-width: 1080px)");
+const mobile = matchMedia("(max-width: 700px)");
+function setNavigation(expanded) {
+  $("#menu").setAttribute("aria-expanded", String(expanded));
+  $("#app").classList.toggle("compact", !expanded);
+  $(".workspace").inert = !!app.p && mobile.matches && expanded;
+}
+setNavigation(!narrow.matches);
+narrow.onchange = () => setNavigation(!narrow.matches);
+mobile.onchange = () => setNavigation(!narrow.matches);
+$("#app").addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && $(".workspace").inert && !$("#dialog").open) {
+    setNavigation(false);
+    $("#menu").focus();
+  }
+});
 function welcome() {
-  $("#main").innerHTML =
-    `<div class="welcome"><div class="welcomeTitle"><div class="eyebrow">PROJECTSCOPE</div><h1>プロジェクトをはじめる</h1><p>Backlog・Redmine の課題を取り込み、進捗と納期の見通しを確認します。</p></div>
- <div class="startGrid"><button id="startCsv" class="startDrop"><svg width="200" height="117" viewBox="0 0 200 117" fill="none" aria-hidden="true">
- <rect x="27" y="13" width="146" height="93" rx="9" fill="#d9e6ff"/><rect x="23" y="8" width="146" height="93" rx="9" fill="white" stroke="#95b5f7" stroke-width="2"/>
- <path d="M24 27h144M57 28v72M88 28v72M119 28v72M150 28v72M24 51h144M24 75h144" stroke="#dbe6fa"/>
- <path d="M37 39h39M64 63h43M111 87h29" stroke="#5489ee" stroke-width="9" stroke-linecap="round"/>
- <path d="M38 39h28M65 63h15" stroke="#2452b1" stroke-width="9" stroke-linecap="round"/>
- <path d="M80 27V18m0 9v73" stroke="#fa905a" stroke-width="2" stroke-dasharray="3 4"/><path d="M80 27l-14 12 14 24 31 24" stroke="#ed7c43" stroke-width="2.5"/>
- <g fill="white" stroke="#ed7c43" stroke-width="2"><circle cx="66" cy="39" r="3"/><circle cx="80" cy="63" r="3"/><circle cx="111" cy="87" r="3"/></g>
- <circle cx="163" cy="82" r="21" fill="#118e83" stroke="white" stroke-width="3"/><path d="M163 92V73m-7 7 7-7 7 7" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
- <strong>CSV をドラッグ＆ドロップ</strong><span>またはクリックしてファイルを選択</span><span class="cta">${icon("import")} CSV 取込</span>
- <small>UTF-8・CP932 に対応</small></button>
- <div class="alternatives"><button id="startJson">${icon("open")}<strong>案件を開く</strong><span>保存した JSON から作業を再開</span><b>›</b></button>
- <button id="startApi">${icon("api")}<strong>API 接続</strong><span>課題をサービスから直接取得</span><b>›</b></button></div></div>
- <p class="quiet">${icon("shield")} CSV・JSON の処理と Excel 出力は、この PC 内で完結します。</p><input id="quickCsv" hidden type="file" accept=".csv"></div>`;
+  $("#main").innerHTML = `
+   <div class="welcome">
+     ${welcomeGraphic}
+     <h1>プロジェクトをはじめる</h1>
+     <p>Backlog または Redmine の課題を取り込み、進捗と納期の見通しを確認できます。</p>
+     <button id="startCsv" class="startDrop">
+       <strong>CSV ファイルをここにドロップ</strong>
+       <span class="cta">${icon("import")}CSV ファイルを選択</span>
+       <small>UTF-8・CP932 に対応</small>
+     </button>
+     <div class="alternatives">
+       <button id="startJson">${icon("folderColor")}<span><strong>案件を開く</strong><small>保存した JSON から作業を再開</small></span>${icon("right")}</button>
+       <button id="startApi">${icon("linkColor")}<span><strong>API 接続</strong><small>サービスから課題を直接取得</small></span>${icon("right")}</button>
+     </div>
+     <p class="quiet">${icon("shield")}CSV・JSON の処理と Excel 出力は、この PC 内で完結します。</p>
+     <input id="quickCsv" hidden type="file" accept=".csv">
+   </div>`;
+  const drop = $("#startCsv");
+  drop.ondragover = () => drop.classList.add("dragging");
+  drop.ondragleave = drop.ondrop = () => drop.classList.remove("dragging");
   $("#startCsv").onclick = () => $("#quickCsv").click();
   $("#quickCsv").onchange = (e) => {
     const f = e.target.files[0];
@@ -185,6 +223,7 @@ function replace(next, dirty, switching) {
     validate({ ...next, savedAt: new Date().toISOString() });
     const a = analyze(next);
     if (switching && !proceed()) return;
+    const newProject = switching || !app.p;
     const v = initial(next, a);
     if (
       !switching &&
@@ -204,6 +243,10 @@ function replace(next, dirty, switching) {
     cache = null;
     $("#dialog").close();
     render();
+    if (newProject) {
+      $(".workspace").scrollTop = 0;
+      $("#main").scrollTop = 0;
+    }
   } catch (e) {
     $("#error").textContent = e.message;
   }
@@ -235,6 +278,7 @@ function drill(tasks, label) {
     status: v.status,
     keyword: v.keyword,
     scroll: $("#main").scrollTop,
+    workspaceScroll: $(".workspace").scrollTop,
   };
   const visible = tasks.filter((t) => app.a.index.has(t.taskId));
   if (!visible.length && tasks.length) {
@@ -250,20 +294,18 @@ function drill(tasks, label) {
     collapsed: new Set(),
   });
   render();
+  $(".workspace").scrollTop = 0;
+  $("#main").scrollTop = 0;
 }
 function header() {
   const { p, a } = app;
+  $("#app").classList.toggle("start", !p);
   $("#project").innerHTML = p
-    ? `<b>${esc(p.project.name)} ${app.dirty ? '<small class="dirty">● 未保存</small>' : ""}</b><small>${esc(p.project.source.service + " ・ " + a.snap.origin.toUpperCase() + "　取得 " + dateTime(a.snap.observedAt, a.c.timeZone))}</small>`
-    : "<b>新規プロジェクト</b>";
-  for (const id of [
-    ...Object.keys(pages),
-    "refresh",
-    "save",
-    "excel",
-    "settings",
-  ])
-    $("#" + id).disabled = !p;
+    ? `<div><b title="${esc(p.project.name)}">${esc(p.project.name)}</b>${app.dirty ? '<small class="dirty">未保存</small>' : ""}</div><small>${esc((p.project.source.service === "backlog" ? "Backlog" : "Redmine") + " ・ " + a.snap.origin.toUpperCase() + "　取得 " + dateTime(a.snap.observedAt, a.c.timeZone))}</small>`
+    : "";
+  for (const id of ["menu", "navigation", "refresh", "save", "excel"])
+    $("#" + id).hidden = !p;
+  if (!p) $(".workspace").inert = false;
 }
 function controls() {
   const { p, v, a } = app;
@@ -274,10 +316,10 @@ function controls() {
     v.scope.to ||
     v.scope.excludeUndated;
   $("#controls").innerHTML =
-    `<div class="row barTop"><h2>${pages[v.page]}</h2><span class="counts">分析 ${a.population} 件　完了 ${pct(a.m.completion)} ${a.m.partial ? "・部分集計" : ""}</span><span class="spacer"></span>
+    `<div class="row barTop"><div class="row pageTitle"><h1>${pages[v.page]}</h1><span class="counts">分析 ${a.population} 件　完了 ${pct(a.m.completion)} ${a.m.partial ? "・部分集計" : ""}</span></div><div class="row scope">
  ${input("asOf", "基準日", a.date, "date")}${select("plan", "比較計画", planOptions(p), v.planId)}
- <button id="versions">観測・設定版</button><button id="filters" class="${active ? "active" : ""}">${icon("filter")}分析条件${active ? " ●" : ""}</button></div>
- ${detail ? `<div class="row sub">${v.ids ? '<button id="back">← ' + esc(v.focusLabel) + " を解除</button>" : ""}<b>表示 ${app.rows.filter((r) => r.task).length} 件</b>${select("stateFilter", "明細のみ", { "": "全状態", open: "未完了", ...labels, alert: "警告", late: "期限超過", none: "未割当", undated: "日程なし", check: "要確認" }, v.status)}<input id="search" aria-label="検索" placeholder="番号・件名・担当者を検索" value="${esc(v.keyword)}"><button id="clearDetail">解除</button></div>` : ""}`;
+ <button id="versions">${icon("history")}観測・設定版</button><button id="filters" class="${active ? "active" : ""}">${icon("filter")}分析条件${active ? "あり" : ""}</button></div></div>
+ ${detail ? `<div class="row sub">${v.ids ? '<button id="back">' + icon("back") + esc(v.focusLabel) + " を解除</button>" : ""}<b>表示 ${app.rows.filter((r) => r.task).length} 件</b>${select("stateFilter", "明細のみ", { "": "全状態", open: "未完了", ...labels, alert: "警告", late: "期限超過", none: "未割当", undated: "日程なし", check: "要確認" }, v.status)}<div class="search">${icon("search")}<input id="search" type="search" aria-label="検索" placeholder="番号・件名・担当者を検索" value="${esc(v.keyword)}"></div><button class="plain" id="clearDetail">解除</button></div>` : ""}`;
   $("#filters").onclick = () => filters(app);
   $("#asOf").onchange = () => {
     const id = p.dailySelection[val("asOf")];
@@ -341,6 +383,7 @@ function controls() {
       Object.assign(v, { ...r, ids: null });
       render();
       $("#main").scrollTop = r.scroll;
+      $(".workspace").scrollTop = r.workspaceScroll;
     };
 }
 let cache;
@@ -350,13 +393,17 @@ function render() {
   if (el && v && el.dataset.page)
     v.positions[el.dataset.page] = { top: el.scrollTop, left: el.scrollLeft };
   dispose();
+  disposeGrid();
   $("#detail").hidden = true;
+  delete $("#detail").dataset.task;
   $("#detail").innerHTML = "";
   $("#detail").onkeydown = null;
   $("#main").className =
     v && ["list", "gantt"].includes(v.page) ? "tabular" : "";
-  for (const k of Object.keys(pages))
-    $("#" + k).classList.toggle("active", k === v?.page);
+  for (const k of Object.keys(pages)) {
+    if (k === v?.page) $("#" + k).setAttribute("aria-current", "page");
+    else $("#" + k).removeAttribute("aria-current");
+  }
   if (!p) {
     header();
     $("#controls").innerHTML = "";
@@ -387,6 +434,10 @@ function render() {
 }
 function dispatch(k) {
   const { p, v } = app;
+  if (mobile.matches && k !== "menu") {
+    if ($(".workspace").inert) $("#menu").focus();
+    setNavigation(false);
+  }
   if (k === "open" || k === "import" || k === "refresh")
     return acquire(
       app,
@@ -397,8 +448,8 @@ function dispatch(k) {
           : "csv",
     );
   if (k === "menu") {
-    document.body.classList.toggle("compact");
-    render();
+    setNavigation($("#app").classList.contains("compact"));
+    if ($(".workspace").inert) $("#navigation [aria-current]")?.focus();
     return;
   }
   if (k === "save") return save();
@@ -406,7 +457,7 @@ function dispatch(k) {
   if (k === "excel") return exportDialog(app);
   if (k === "license")
     return modal(
-      "ライセンス",
+      "ProjectScope v1.0.0　ライセンス",
       "<pre>" + esc($("#licenses").textContent) + "</pre>",
     );
   if (k in pages) {
@@ -415,6 +466,8 @@ function dispatch(k) {
     if (k === "graph" && v.tab === "people") v.tab = "progress";
     render();
     $("#main").scrollTop = 0;
+    $(".workspace").scrollTop = 0;
+    if (mobile.matches) $("#menu").focus();
   }
 }
 for (const id of [

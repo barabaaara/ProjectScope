@@ -64,7 +64,20 @@ Backlog・Redmineの課題から、**どの作業が遅れているか、納期�
 
 ### ビルド・テスト
 
-開発環境は Node.js 22.19 以上を使用します。Windows PowerShell の例です。
+Windows では Node.js 22.19 以上と npm を用意し、[bat フォルダ](./bat/) の **[build-and-test.bat](./bat/build-and-test.bat)** をダブルクリックしてください。型検査と単体テストに合格すると、`dist/ProjectScope.html` を生成します。
+
+| バッチファイル | 実行内容 |
+|---|---|
+| [build-and-test.bat](./bat/build-and-test.bat) | 型検査 → 単体テスト → ビルド |
+| [build.bat](./bat/build.bat) | ビルドのみ |
+| [test.bat](./bat/test.bat) | 型検査と単体テストのみ |
+| [test-all.bat](./bat/test-all.bat) | 一括実行に加え、ブラウザ操作、画面レイアウト、模擬 API、性能計測、印刷用 Excel の生成まで確認 |
+
+初回と `src/package-lock.json` の変更時に `npm ci` で依存パッケージを自動取得します。`test-all.bat` には Microsoft Edge が必要です。Playwright 用 Chrome は自動で準備します。初回のダウンロードにはインターネット接続が必要です。Windows 版 Excel での追加確認は下記の手動手順に含めています。
+
+成功時は `[OK]`、失敗時は `[ERROR]` と表示します。失敗した時点で処理を止め、終了コード 1 を返します。コマンドラインでキー入力待ちを省く場合は `.\bat\build-and-test.bat --no-pause` のように実行してください。
+
+#### 手動で実行する場合（Windows PowerShell）
 
 ```powershell
 Set-Location src

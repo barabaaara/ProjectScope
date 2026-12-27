@@ -56,7 +56,7 @@ Backlog・Redmineの課題から、**どの作業が遅れているか、納期�
 | 領域 | 採用技術 |
 |---|---|
 | 画面・集計 | HTML、CSS、JavaScript、JSDoc |
-| 画面デザイン | [Microsoft Fluent 2](https://fluent2.microsoft.design/) の Web ライトテーマと Fluent System Icons。ビルド時に `@fluentui/tokens` の値と `src/ui/icons.js` で指定した SVG を HTML に埋め込みます。 |
+| 画面デザイン | アプリ全体に [Microsoft Fluent 2](https://fluent2.microsoft.design/) の Web ライトテーマと Fluent System Icons を採用しています。ビルド時に `@fluentui/tokens` の値と `src/ui/icons.js` で指定した SVG を HTML に埋め込みます。 |
 | データ取得・保存 | File API、TextDecoder、Papa Parse、Fetch API、JSON |
 | 分析グラフ・ガント | Apache ECharts、HTML／CSS、SVG |
 | Excel出力 | ExcelJS、Canvas |

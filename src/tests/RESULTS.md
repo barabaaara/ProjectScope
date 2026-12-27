@@ -2,6 +2,8 @@
 
 ## Fluent 2 画面更新後の検証（2026年12月27日）
 
+今回の検証対象は、アプリ全体の画面デザインに [Microsoft Fluent 2](https://fluent2.microsoft.design/) の Web ライトテーマと Fluent System Icons を採用したビルドである。
+
 [配布用 HTML](../../dist/ProjectScope.html) は 1,298,668 バイト。SHA-256 は `1759559C6D06C581E5E95B3A358B273C887C36B468CF49629E1912F9779E75C2`。日本語・空白を含む試験先のコピーと一致した。
 
 - 型検査、単体試験21件、ビルドが成功。Edge 159.0.4402.78 と Chrome for Testing 161.0.8219.4 の[オフライン試験](browser.mjs)で、CSV 取込、ガントの座標、補正、試算、案件保存・復元、Excel 出力を確認した。外部 HTTP 通信はなかった。

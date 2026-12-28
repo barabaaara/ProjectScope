@@ -40,13 +40,16 @@ export async function readCsv(file, encoding = "auto") {
   return decodeCsv(await file.arrayBuffer(), encoding);
 }
 export async function readProject(file) {
+  const bytes = await file.arrayBuffer();
+  return parseProject(() =>
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+  );
+}
+/** 案件 JSON の文字列、または文字列を返す関数を受け取る。 */
+export function parseProject(source) {
   try {
     return validate(
-      JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(
-          await file.arrayBuffer(),
-        ),
-      ),
+      JSON.parse(typeof source === "function" ? source() : source),
     );
   } catch (e) {
     throw Error(

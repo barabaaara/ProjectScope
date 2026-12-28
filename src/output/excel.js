@@ -162,15 +162,17 @@ function images(wb, ws, rows, size) {
       ctx.strokeStyle = "#e95013";
       ctx.fillStyle = "#e95013";
       ctx.lineWidth = 2.5;
-      for (let i = start; i < Math.min(rows.length, start + n + 1); i++) {
-        const point = rows[i].point,
-          prev = rows[i - 1]?.point;
+      // 画像の下端を越える線は、次の子（途中の親は飛ばす）まで引いて切り取る。
+      let last = start + n;
+      while (rows[last]?.parent) last++;
+      for (let i = start; i < Math.min(rows.length, last + 1); i++) {
+        const { point, prev } = rows[i];
         if (point == null) continue;
         const x = (point - j) * W,
           y = (i - start + 0.5) * H;
         if (prev != null) {
           ctx.beginPath();
-          ctx.moveTo((prev - j) * W, y - H);
+          ctx.moveTo((rows[prev].point - j) * W, (prev - start + 0.5) * H);
           ctx.lineTo(x, y);
           ctx.stroke();
         }
@@ -195,6 +197,9 @@ function images(wb, ws, rows, size) {
       canvas.width = canvas.height = 0;
     }
 }
+// 進捗済みと残りの色。親は子と見分けられるように無彩色にする。
+const barColors = ["4B88DE", "BBDDF7"],
+  parentColors = ["404040", "A6A6A6"];
 const cellStyles = new Map();
 function timeStyle(code, ref, base, forecast) {
   const key = [code, ref, base, forecast].join();
@@ -205,6 +210,7 @@ function timeStyle(code, ref, base, forecast) {
     if (forecast) border.top = { style: "dashed", color: color("137964") };
     cellStyles.set(key, {
       ...(code ? { fill: fill(code) } : {}),
+      ...(code === parentColors[0] ? { font: { color: color("FFFFFF") } } : {}),
       border,
       alignment: { horizontal: "center" },
     });
@@ -274,7 +280,8 @@ export async function buildWorkbook(model, progress) {
       unit = model.unit;
     ws.mergeCells("A4:J4");
     ws.getCell("A4").value =
-      "青＝進捗　水色＝最新　紫下線＝当初　緑破線＝予測　♦ マイルストーン　灰＝休日　赤＝基準日　橙＝イナズマ線（営業日均等）";
+      "青＝進捗　水色＝最新　黒・灰＝親の進捗・最新　紫下線＝当初　緑破線＝予測　♦ マイルストーン　薄灰＝休日　赤＝基準日　橙＝イナズマ線（営業日均等）";
+    ws.getCell("A4").alignment = { shrinkToFit: true };
     labelRow(
       ws,
       5,
@@ -320,9 +327,9 @@ export async function buildWorkbook(model, progress) {
           base = model.base && !!overlap(r.base, k),
           predict = model.predict && !!overlap(r.forecast, k);
         const code = bar
-          ? r.end != null && r.end > k
-            ? "4B88DE"
-            : "BBDDF7"
+          ? (r.parent ? parentColors : barColors)[
+              r.end != null && r.end > k ? 0 : 1
+            ]
           : c.off
             ? "E3E8EF"
             : "";

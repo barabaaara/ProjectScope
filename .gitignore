@@ -7,3 +7,4 @@ artifacts/
 !package-lock.json
 !tsconfig.json
 !src/tests/fixtures/*.csv
+*.settings.css

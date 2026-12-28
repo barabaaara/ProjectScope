@@ -90,12 +90,7 @@ export const progressModes = {
   done: "完了基準",
 };
 export const units = { day: "日", week: "週", month: "月" };
-export const groups = {
-  "": "グループなし",
-  system: "システム",
-  phase: "工程",
-  assigneeId: "担当者",
-};
+export { groups } from "../domain/rows.js";
 /** @param {keyof typeof import("./icons.js").icons} key */
 export function icon(key) {
   return `<svg class="icon" aria-hidden="true" width="20" height="20" fill="currentColor"><use href="#icon-${key}"/></svg>`;

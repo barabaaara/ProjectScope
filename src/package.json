@@ -13,6 +13,7 @@
     "browser": "node tests/browser.mjs",
     "layout-test": "node tests/layout.mjs",
     "bench": "node tests/bench.mjs",
+    "projects-test": "node tests/projects.mjs",
     "api-test": "node tests/api-browser.mjs",
     "print-test": "node tests/print.mjs",
     "format": "prettier --write \"{app,domain,import,io,output,ui,tests}/**/*.{js,mjs,css}\" *.js *.mjs"

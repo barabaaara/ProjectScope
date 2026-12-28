@@ -20,11 +20,12 @@ import {
   adjust,
   register,
   commit,
+  heading,
   settingsVersion,
 } from "../domain/project.js";
 import { daily, forecast } from "../domain/capacity.js";
 import { comparison, scopeChange, trend } from "../domain/history.js";
-import { decodeCsv } from "../io/files.js";
+import { decodeCsv, parseProject } from "../io/files.js";
 import { previewImport } from "../import/reconcile.js";
 import {
   readRows,
@@ -32,9 +33,20 @@ import {
   guess,
   seconds,
   bp,
+  statusOf,
+  statusChoices,
+  rateOf,
 } from "../import/normalize.js";
 import { serializeProject } from "../output/project.js";
-import { ordered, detailMatch } from "../domain/rows.js";
+import {
+  arrangeColumns,
+  orderFields,
+  ordered,
+  detailMatch,
+  filterName,
+  filterOptions,
+  filterText,
+} from "../domain/rows.js";
 
 const date = "2026-12-08",
   stamp = date + "T10:00:00Z",
@@ -116,7 +128,7 @@ test("採否と重複、競合選択、部分的な欠損", () => {
   assert.equal(v.count, v.items.length + v.excluded + v.duplicate);
   assert.equal(v.duplicate, 1);
   assert.equal(v.items[1].actualSec, null);
-  assert.equal(v.items[1].status, "unknown");
+  assert.equal(v.items[1].status, "active");
   assert.equal(v.conflicts.length, 0);
   const conflict = [base, { ...base, title: "別" }];
   assert.equal(normalize(conflict, {}).conflicts[0].resolved, false);
@@ -207,6 +219,234 @@ test("親合計と絞り込みで分母が変わらない", () => {
     1,
   );
   assert.equal(a.m.completion, 0.8);
+});
+test("期限のない親のバーは、子孫の最初の開始日から最後の期限日まで", () => {
+  const row = (key, parent, start, due, rest = {}) => ({
+    ...base,
+    key,
+    parent,
+    start,
+    due,
+    ...rest,
+  });
+  const rows = [
+    row("P", "", "", "", { rawStatus: "完了", progressBp: "" }),
+    row("P1", "P", "2026-12-03", "2026-12-04"),
+    // 孫の期間も含める。開始日・期限日の片方だけの登録も、その日付を使う。
+    row("P2", "P", "2026-12-07", ""),
+    row("P21", "P2", "2026-12-02", "2026-12-09", { rawStatus: "完了" }),
+    row("P22", "P2", "", "2026-12-11"),
+    // 日程が逆転した子は除く。
+    row("P3", "P", "2026-12-31", "2026-11-01"),
+    // 親に期限があれば、子がはみ出しても登録した日程で描く。
+    row("Q", "", "2026-12-01", "2026-12-04"),
+    row("Q1", "Q", "2026-12-01", "2026-12-14"),
+    // 期間が決まらない親と、子のない課題には描かない。
+    row("R", "", "2026-12-01", ""),
+    row("R1", "R", "2026-12-01", ""),
+  ];
+  const a = analyze(project(rows)),
+    find = (key) => a.all.find((t) => t.key === key),
+    scale = axis("2026-12-01", "2026-12-31"),
+    line = (tasks) =>
+      Object.fromEntries(
+        buildTimeline(ordered(tasks, {}), scale, date).map((r) => [
+          r.task.key,
+          r,
+        ]),
+      );
+  const all = line(a.tasks);
+  assert.deepEqual(all.P.bar, [1, 11]);
+  assert.deepEqual(all.P2.bar, [1, 11]);
+  assert.deepEqual(all.Q.bar, [0, 4]);
+  for (const k of ["P22", "P3", "R", "R1"]) assert.equal(all[k].bar, null, k);
+  // 子を持つ課題だけを親の形で描く。登録した期限や階層の深さは問わない。
+  assert.deepEqual(
+    Object.keys(all).filter((k) => all[k].parent),
+    ["P", "P2", "Q", "R"],
+  );
+  // 完了した親は期間の終わりまで進捗済み。
+  assert.equal(all.P.end, 11);
+  // 子を絞り込みで隠しても期間は変わらない。
+  assert.deepEqual(line([find("P")]).P.bar, [1, 11]);
+  assert.equal(line([find("P")]).P.parent, true);
+  // 登録値による判定には影響しない。
+  assert.equal(find("P").due, null);
+  assert.ok(detailMatch(find("P"), { status: "undated" }));
+  assert.ok(find("P2").unknown.includes("期限不明"));
+});
+test("イナズマ線は親を飛ばしてつなぎ、折れ点のない子と見出しで切る", () => {
+  const row = (key, parent, rest = {}) => ({ ...base, key, parent, ...rest });
+  const a = analyze(
+    project([
+      row("A", ""),
+      row("A1", "A"),
+      // 日程のある親、ない親、入れ子の親が続いても、上下の子をつなぐ。
+      row("B", "", { start: "", due: "" }),
+      row("B1", "B"),
+      row("B11", "B1"),
+      row("C", "", { progressBp: "" }),
+      row("C1", "C", { progressBp: "", assigneeId: "別" }),
+      row("D", ""),
+      row("D1", "D", { assigneeId: "別" }),
+      row("D2", "D", { assigneeId: "別" }),
+    ]),
+  );
+  const scale = axis("2026-12-01", "2026-12-31"),
+    links = (options) => {
+      const rows = buildTimeline(ordered(a.tasks, options), scale, date);
+      return rows
+        .filter((r) => r.point != null)
+        .map((r) => (rows[r.prev]?.task.key || "") + ">" + r.task.key)
+        .join();
+    };
+  // 進捗不明の C1 では切る。親の D を挟んでも C1 より上とはつながない。
+  assert.equal(links({}), ">A1,A1>B11,>D1,D1>D2");
+  // 折りたたんだ親も飛ばす。
+  const id = (key) => a.all.find((t) => t.key === key).taskId;
+  assert.equal(
+    links({ collapsed: new Set([id("B"), id("C")]) }),
+    ">A1,A1>D1,D1>D2",
+  );
+  assert.equal(
+    links({ group: "assigneeId", desc: true }),
+    ">B11,B11>A1,>D2,D2>D1",
+  );
+  const parent = a.all.find((t) => t.key === "A").line;
+  assert.equal(parent.reason, "親チケット");
+  assert.equal(parent.planned, 0.6);
+});
+test("明細フィルターは項目内がいずれか、項目間がすべて", () => {
+  const a = analyze(
+    project(
+      [
+        ["1", "タスク", "処理中", "帳票、共通", "佐藤"],
+        ["2", "バグ", "未対応", "共通", "田中"],
+        ["3", "タスク", "完了", "", ""],
+        ["4", "バグ", "処理中", "帳票", "田中"],
+      ].map(([key, type, rawStatus, category, assigneeId]) => ({
+        ...base,
+        key,
+        type,
+        rawStatus,
+        category,
+        assigneeId,
+      })),
+    ),
+  );
+  const keys = (filters, rest = {}) =>
+    a.tasks
+      .filter((t) => detailMatch(t, { ...rest, filters }))
+      .map((t) => t.key)
+      .join();
+  assert.equal(keys({}), "1,2,3,4");
+  assert.equal(keys({ type: [] }), "1,2,3,4");
+  assert.equal(keys({ rawStatus: ["未対応", "完了"] }), "2,3");
+  assert.equal(keys({ category: ["帳票"] }), "1,4");
+  assert.equal(keys({ category: ["帳票"], assigneeId: ["田中"] }), "4");
+  assert.equal(keys({ assigneeId: [""] }), "3");
+  assert.equal(keys({ assigneeId: ["", "佐藤"] }), "1,3");
+  assert.equal(keys({ type: ["バグ"] }, { status: "open" }), "2,4");
+  assert.equal(keys({ rawStatus: ["!done"] }), "1,2,4");
+  assert.equal(keys({ rawStatus: ["!done"], type: ["バグ"] }), "2,4");
+  const options = (k, filters) =>
+    filterOptions(a.tasks, { filters }, k)
+      .map((x) => filterName(x.value) + x.count)
+      .join();
+  // 状態は未着手・作業中・完了の順。件数はほかの項目の選択だけを反映する。
+  assert.equal(options("rawStatus", {}), "完了以外3,未対応1,処理中2,完了1");
+  assert.equal(
+    options("rawStatus", { rawStatus: ["完了"], type: ["バグ"] }),
+    "完了以外2,未対応1,処理中1,完了0",
+  );
+  // 再取込で候補から消えた値も、選択中は外せるように残す。
+  assert.match(options("assigneeId", { assigneeId: ["退任者"] }), /退任者0/);
+  assert.equal(
+    filterText({ type: ["バグ"], rawStatus: [], assigneeId: ["", "田中"] }),
+    "種別=バグ 担当者=未設定・田中",
+  );
+  assert.equal(filterText({ rawStatus: ["!done"] }), "状態=完了以外");
+  assert.equal(a.population, 4);
+});
+test("運用で追加した状態も判定し、期限超過と進捗の集計に含める", () => {
+  for (const [name, status] of [
+    ["未対応 (0%)", "new"],
+    ["処理中 (20%)", "active"],
+    ["処理済み（80％）", "review"],
+    ["完了 (100%)", "done"],
+    ["着手 (10％)", "active"],
+    ["顧客確認中", "active"],
+    ["50%", "active"],
+    // 完了とは限らない補足は取り除かず、終わっていない作業として残す。
+    ["完了（差し戻し）", "active"],
+    ["", "unknown"],
+    ["3", "unknown"],
+  ])
+    assert.equal(statusOf(name), status, name);
+  assert.equal(statusOf("顧客確認中", { 顧客確認中: "review" }), "review");
+  assert.equal(statusOf("着手 (10％)", { "着手 (10％)": "unknown" }), "active");
+  assert.equal("unknown" in statusChoices("着手 (10％)"), false);
+  assert.equal("unknown" in statusChoices(""), true);
+  assert.equal(rateOf("着手 (10％)"), 1000);
+  assert.equal(rateOf("着手 (10％)", { "着手 (10％)": 1500 }), 1500);
+  assert.equal(rateOf("処理中"), null);
+  assert.equal(rateOf("処理中 (120%)"), null);
+
+  // 未分類として保存された案件も、開き直すだけで集計に入る。
+  const rows = ["処理中", "処理中 (20%)", "着手 (10％)"].map(
+    (rawStatus, i) => ({
+      ...base,
+      key: "K" + i,
+      rawStatus,
+      due: "2026-12-04",
+      progressBp: "",
+    }),
+  );
+  const p = project(rows, null, date, {
+    ...defaults(),
+    statusMap: { "処理中 (20%)": "unknown", "着手 (10％)": "unknown" },
+  });
+  for (const t of p.snapshots[0].observations.slice(1)) {
+    t.status = "unknown";
+    t.issues.push("状態未分類");
+  }
+  const a = analyze(p);
+  assert.deepEqual(
+    a.tasks.map((t) => [t.status, t.late, t.issues.includes("状態未分類")]),
+    Array(3).fill(["active", true, false]),
+  );
+  const c = config(p),
+    byStatus = settingsVersion(
+      p,
+      { ...c, modes: { ...c.modes, progress: "status" } },
+      date,
+    );
+  assert.deepEqual(
+    analyze(byStatus).tasks.map((t) => t.r),
+    [null, 0.2, 0.1],
+  );
+});
+test("完了以外は名称ではなく判定が完了の状態を除く", () => {
+  const list = (rows, map = {}) =>
+    analyze(
+      project(
+        rows.map((rawStatus, i) => ({ ...base, key: "K" + i, rawStatus })),
+        null,
+        date,
+        { ...defaults(), statusMap: map },
+      ),
+    )
+      .tasks.filter((t) =>
+        detailMatch(t, { filters: { rawStatus: ["!done"] } }),
+      )
+      .map((t) => t.rawStatus);
+  // Redmine の「終了」も完了。中止や未分類の状態は残す。
+  assert.deepEqual(list(["完了", "終了", "処理中", "中止", "保留", ""]), [
+    "処理中",
+    "中止",
+    "保留",
+    "",
+  ]);
 });
 test("親子・依存の循環は検出し明細を残す", () => {
   const a = analyze(
@@ -422,4 +662,37 @@ test("設計書の版1最小JSONと旧設定版", () => {
   );
   assert.equal(analyze(next).tasks[0].r, 0);
   assert.equal(analyze(next, { settingsId: "C1" }).tasks[0].r, 0.3);
+});
+test("案件の控えは JSON と同じ文字列から復元し、一覧の見出しを作る", () => {
+  const p = parseProject(
+    readFileSync("../docs/03_設計書.md", "utf8")
+      .split("```json")[2]
+      .split("```")[0],
+  );
+  const at = "2026-12-28T00:00:00.000Z",
+    text = serializeProject(p, at);
+  assert.equal(serializeProject(parseProject(text), at), text);
+  assert.throws(() => parseProject("{}"), /E301/);
+  assert.throws(() => parseProject("{"), /E301 JSON の形式/);
+  assert.deepEqual(heading(p), {
+    id: p.project.projectId,
+    name: p.project.name,
+    source: p.project.source,
+    revision: p.project.revision,
+    count: p.tickets.length,
+    dataDate: p.snapshots[0].dataDate,
+    observedAt: p.snapshots[0].observedAt,
+  });
+});
+test("列の設定では、表示していない列を標準の並びの近くに示す", () => {
+  const list = arrangeColumns(["key", "r", "title", "assigneeId"]);
+  assert.equal(
+    list.slice(0, 7).join(),
+    "key,r,remaining,lag,level,system,phase",
+  );
+  assert.deepEqual(
+    list.filter((k) => ["title", "rawStatus", "status"].includes(k)),
+    ["title", "rawStatus", "status"],
+  );
+  assert.deepEqual([...list].sort(), Object.keys(orderFields).sort());
 });

@@ -131,6 +131,20 @@ export function revise(p, change) {
     },
   };
 }
+/** 案件の一覧に出す見出し。 */
+export function heading(p) {
+  const { projectId, name, source, revision } = p.project,
+    { dataDate, observedAt } = p.snapshots.at(-1);
+  return {
+    id: projectId,
+    name,
+    source,
+    revision,
+    count: p.tickets.length,
+    dataDate,
+    observedAt,
+  };
+}
 export function settingsVersion(p, settings, effectiveOn) {
   const settingsId = uid();
   return revise(p, {

@@ -1,4 +1,4 @@
-import { launch, folder } from "./launch.mjs";
+import { acquire, launch, folder } from "./launch.mjs";
 import { resolve } from "node:path";
 import { writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -39,7 +39,7 @@ try {
         ].join(","),
       ),
     ].join("\r\n");
-    await page.click("#import");
+    await acquire(page, "csv");
     await page.fill("#dataDate", "2026-12-08");
     const start = performance.now();
     await page.setInputFiles("#file", {
@@ -57,7 +57,7 @@ try {
     await page.fill("#search", "架空課題1");
     await frame();
     const filtered = performance.now();
-    await page.click("#clearDetail");
+    await page.fill("#search", "");
     await page.click("#excel");
     await page.fill("#outFrom", "2026-10-01");
     await page.fill("#outTo", "2026-12-31");
@@ -87,6 +87,10 @@ try {
     console.log(r);
     await dl.saveAs(resolve(folder, "bench" + n + ".xlsx"));
     writeFileSync("artifacts/bench.json", JSON.stringify(results, null, 2));
+    // 前回の案件を自動で開かず、初回と同じ状態から測る。
+    await page.evaluate(() =>
+      indexedDB.deleteDatabase("ProjectScope.projects"),
+    );
     await page.reload();
     await page.waitForSelector("#startCsv");
   }

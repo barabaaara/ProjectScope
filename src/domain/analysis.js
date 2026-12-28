@@ -1,7 +1,7 @@
 import { calendar, schedule, parseDate } from "./schedule.js";
 import { capacity, forecast, sum, total, ratio } from "./capacity.js";
 import { config } from "./project.js";
-import { statusOf } from "../import/normalize.js";
+import { rateOf, statusOf, unclassified } from "../import/normalize.js";
 import { signature } from "../import/reconcile.js";
 
 export const dimension = (t, k) =>
@@ -24,6 +24,18 @@ export function matches(t, scope) {
       values.some((v) => (v === "" ? !a.length : a.includes(v)))
     );
   });
+}
+/** 子孫のすべての課題を通した、最初の開始日と最後の期限日。日程が逆転した課題の日付は使わない。 */
+function coverage(children) {
+  const dates = (k) =>
+    children
+      .flatMap((t) => [
+        t.start && t.due && t.start > t.due ? null : t[k],
+        t.below[k],
+      ])
+      .filter(Boolean)
+      .sort();
+  return { start: dates("start")[0] ?? null, due: dates("due").at(-1) ?? null };
 }
 function adopt(t, c, children) {
   const a = t.adj;
@@ -66,10 +78,7 @@ function adopt(t, c, children) {
           break;
         case "status":
           source = "状態換算";
-          r = ratio(
-            Object.hasOwn(c.rates, t.rawStatus) ? c.rates[t.rawStatus] : null,
-            10000,
-          );
+          r = ratio(rateOf(t.rawStatus, c.rates), 10000);
           break;
         case "done":
           source = "完了基準";
@@ -98,7 +107,7 @@ function adopt(t, c, children) {
 }
 function history(t, c, cal, date) {
   const changes = t.events.filter((e) => e.field === "status"),
-    state = (v) => statusOf(String(v), c.statusMap);
+    state = (v) => statusOf(String(v ?? ""), c.statusMap);
   const first = changes.find((e) => state(e.after) === "active");
   if (first) t.started ??= first.date;
   if (t.status === "done")
@@ -154,7 +163,7 @@ function assess(t, c, date, cal, index, pool) {
   }
   const invalid = t.start && t.due && t.start > t.due,
     active = !["done", "excluded", "unknown"].includes(t.status);
-  if (t.status === "unknown") unknown.push("状態未分類");
+  if (t.status === "unknown") unknown.push(unclassified);
   if (invalid) unknown.push("日付逆転");
   if (active) {
     if (!t.due) {
@@ -357,13 +366,15 @@ export function analyze(p, selection = {}) {
       o.resolution,
     )
       ? "excluded"
-      : Object.hasOwn(c.statusMap, o.rawStatus)
-        ? c.statusMap[o.rawStatus]
+      : Object.hasOwn(c.statusMap, o.rawStatus) || o.status === "unknown"
+        ? statusOf(o.rawStatus, c.statusMap)
         : o.status;
     const t = {
       ...o,
       status,
-      issues: [...(o.issues || [])],
+      issues: (o.issues || []).filter(
+        (x) => x !== unclassified || status === "unknown",
+      ),
       pending,
       adjustment: a,
       adj: pending ? null : a,
@@ -399,11 +410,20 @@ export function analyze(p, selection = {}) {
     t.independent = (!kids.length || t.own) && t.status !== "excluded";
     adopt(t, c, kids);
     t.currentLine = schedule(t, date, cal, t.r, t.status, c.modes.planned);
+    // 期限のない親は、ガントのバーだけを子孫の期間で描く。判定・集計は登録値のまま。
+    t.isParent = kids.length > 0;
+    t.below = coverage(kids);
+    t.span =
+      t.isParent && !t.due
+        ? { ...t.below, end: schedule(t.below, date, cal, t.r, t.status).end }
+        : null;
     t.line = plan
       ? t.plan
         ? schedule(t.plan, date, cal, t.r, t.status, c.modes.planned)
         : { point: null, planned: null, reason: "計画外" }
       : t.currentLine;
+    // 親は子の進捗と重複するため、日程があってもイナズマ線の対象にしない。
+    if (t.isParent) t.line = { ...t.line, point: null, reason: "親チケット" };
     assess(t, c, date, cal, index, pools.get(t.assigneeId));
     if (index.has(t.parentId)) {
       waiting.set(t.parentId, waiting.get(t.parentId) - 1);

@@ -4,7 +4,12 @@ import { ticketURL } from "../io/api.js";
 import { labels } from "../import/normalize.js";
 import { axis, buildTimeline, day } from "../domain/schedule.js";
 import { analyze, dimension, metrics } from "../domain/analysis.js";
-import { ordered, detailMatch, orderFields } from "../domain/rows.js";
+import {
+  ordered,
+  detailMatch,
+  orderFields,
+  filterText,
+} from "../domain/rows.js";
 import {
   modal,
   $,
@@ -172,10 +177,12 @@ export function exportModel(p, a, rows, opt) {
     ];
   });
   const output = buildTimeline(rows, scale, a.date).map(
-    ({ task, label, point, bar, base, forecast, end }) => ({
+    ({ task, label, point, prev, parent, bar, base, forecast, end }) => ({
       task: task ? projectTask(task, a, p) : null,
       label,
       point,
+      prev,
+      parent,
       bar,
       base,
       forecast,
@@ -261,6 +268,8 @@ export function exportDialog(app) {
             Object.values(v.scope.values || {})
               .flat()
               .join("・") +
+            " " +
+            filterText(v.filters) +
             " " +
             (v.status || "") +
             (v.keyword ? " 検索あり" : "") +

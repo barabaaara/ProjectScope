@@ -97,7 +97,7 @@ for (const dir of [...roots].sort()) {
 const digest = createHash("sha256")
   .update(js.replace(/\r\n?/g, "\n"))
   .digest("base64");
-const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${digest}'; style-src 'unsafe-inline'; img-src data: blob:; connect-src https:; base-uri 'none'; form-action 'none'"><title>ProjectScope</title><style>${css}</style></head><body><svg aria-hidden="true" width="0" height="0" style="position:absolute">${symbols}</svg><div id="app"></div><script id="licenses" type="text/plain">${licenses.replace(/<\/script/gi, "<\\/script")}</script><script>${js}</script></body></html>`;
+const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${digest}'; style-src 'unsafe-inline' 'self'; img-src data: blob:; connect-src https:; base-uri 'none'; form-action 'none'"><title>ProjectScope</title><style>${css}</style></head><body><svg aria-hidden="true" width="0" height="0" style="position:absolute">${symbols}</svg><div id="app"></div><script id="licenses" type="text/plain">${licenses.replace(/<\/script/gi, "<\\/script")}</script><script>${js}</script></body></html>`;
 if (
   /<script[^>]+src=|<link\s|sourceMappingURL=|<iframe/i.test(html) ||
   !licenses.includes("echarts")

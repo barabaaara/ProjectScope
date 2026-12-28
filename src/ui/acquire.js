@@ -23,13 +23,21 @@ import { localDate, validDate } from "../domain/schedule.js";
 import {
   fields,
   guess,
-  labels,
+  statusChoices,
   normalize,
   readRows,
   statusOf,
 } from "../import/normalize.js";
 import { previewImport, sameSource } from "../import/reconcile.js";
 
+const sourceName = ({ service, instance, projectKey }) =>
+  [
+    service === "backlog" ? "Backlog" : "Redmine",
+    instance.startsWith("local:") ? "" : instance,
+    projectKey,
+  ]
+    .filter(Boolean)
+    .join(" ・ ");
 export function acquire(app, mode = "csv", file = null) {
   const p = app.p,
     src = p?.project.source,
@@ -128,12 +136,68 @@ export function acquire(app, mode = "csv", file = null) {
   bindTabs($("#methodTabs"), (b) => {
     if (!running) acquire(app, b.dataset.method);
   });
+  /** 控えから案件を開く。変更は控えに残るため、表示中の案件は保存を求めずに閉じる。 */
+  async function openCopy(id) {
+    let opened = false;
+    await run("案件を読み込み中", async (signal) => {
+      const { project, entry } = await app.projects.read(id);
+      signal.throwIfAborted();
+      app.replace(project, entry.dirty, true, entry);
+      opened = app.p === project;
+    });
+    return opened;
+  }
+  async function recent() {
+    const root = $("#recent");
+    let list;
+    try {
+      list = await app.projects.list();
+    } catch {
+      root.innerHTML = `<p class="quiet">ブラウザ内の控えを読み込めません。JSON から開いてください。</p>`;
+      return;
+    }
+    root.innerHTML = list.length
+      ? `<ul class="projects">${list
+          .map((x, i) => {
+            const open = x.id === p?.project.projectId;
+            return `<li><button data-open="${i}" ${open ? "disabled" : ""}>${icon("folderColor")}<span><strong>${esc(x.name)}</strong><small>${esc(sourceName(x.source))}</small><small>観測日 ${esc(x.dataDate)}　${x.count} 件${x.dirty ? "　<span>JSON 未保存</span>" : ""}</small></span>${open ? "<em>表示中</em>" : icon("right")}</button>
+ ${open ? "" : `<button class="plain iconButton" data-remove="${i}" aria-label="${esc(x.name)} を一覧から削除" title="一覧から削除">${icon("delete")}</button>`}</li>`;
+          })
+          .join("")}</ul>`
+      : `<p class="quiet">まだありません。CSV・API・JSON から開いた案件が、ここに並びます。</p>`;
+    $$("[data-open]", root).forEach(
+      (b) => (b.onclick = () => openCopy(list[b.dataset.open].id)),
+    );
+    $$("[data-remove]", root).forEach(
+      (b) =>
+        (b.onclick = async () => {
+          const { id, name, dirty } = list[b.dataset.remove];
+          if (
+            running ||
+            !confirm(
+              name +
+                " の控えをブラウザから削除しますか？ 保存済みの JSON ファイルは残ります。" +
+                (dirty ? "\nJSON に保存していない変更は失われます。" : ""),
+            )
+          )
+            return;
+          try {
+            await app.projects.remove(id);
+          } catch {
+            message("控えを削除できませんでした");
+          }
+          if (root.isConnected) recent();
+        }),
+    );
+  }
   if (mode === "json") {
     $("#source").innerHTML =
-      `<label class="drop">${icon("open")}案件 JSON を選択またはドロップ<input id="file" type="file" accept=".json"></label>`;
+      `<h3>過去に開いた案件</h3><div id="recent"></div><h3>ファイルから開く</h3><label class="drop">${icon("open")}案件 JSON を選択またはドロップ<input id="file" type="file" accept=".json"></label>`;
+    recent();
     const load = (f) =>
       run("形式・参照先を確認中", async (signal) => {
-        const next = await readProject(f);
+        const next = await readProject(f),
+          copy = await app.projects.newer(next);
         signal.throwIfAborted();
         const dates = next.snapshots.map((x) => x.dataDate).sort();
         job.textContent = "形式版 1 ・ " + next.project.source.service;
@@ -148,6 +212,8 @@ export function acquire(app, mode = "csv", file = null) {
             ],
           ],
         );
+        if (copy)
+          step.innerHTML += `<p class="warning">この案件の控えに、このファイルにない内容があります（控えの更新 ${esc(dateTime(copy.storedAt))}${copy.dirty ? "、JSON 未保存の変更あり" : ""}）。反映すると、控えをこのファイルの内容に置き換えます。控えを使う場合は、${copy.id === p?.project.projectId ? "反映せずに閉じてください" : "上の一覧から開いてください"}。</p>`;
         apply.disabled = false;
         apply.onclick = () => app.replace(next, false, true);
       });
@@ -199,6 +265,7 @@ export function acquire(app, mode = "csv", file = null) {
     step.innerHTML = `<h3>取込内容の確認</h3><p>${esc([service(), source.instance, source.projectKey, extra.name, extra.date, dateTime(info.observedAt), extra.scope.label].join("　/　"))}</p>
    ${link ? check("link", "現在の CSV 案件「" + p.project.name + "」と同じ接続先・プロジェクトとして照合する") : ""}
    ${p && !context ? '<p class="warning" id="separate">別案件として開きます。既存の計画・補正は引き継ぎません。</p>' : ""}
+   <div id="sameSource"></div>
    <details><summary>見出しと先頭10件 ・ ${esc(data.encoding || "API")}</summary>${table(
      header.map((h, i) => i + 1 + " " + h),
      data.rows
@@ -252,6 +319,23 @@ export function acquire(app, mode = "csv", file = null) {
         loadMap();
       };
     loadMap();
+    if (!context) suggest(source);
+  }
+  /** 開いていない案件に同じ取得元があれば、履歴を引き継げるよう先に開く操作を出す。 */
+  async function suggest(source) {
+    const root = $("#sameSource"),
+      list = await app.projects.list().catch(() => []),
+      found = list.find((x) => sameSource(x.source, source));
+    if (!found || !root.isConnected) return;
+    root.innerHTML = `<div class="info row"><span>同じ取得元の案件「${esc(found.name)}」（観測日 ${esc(found.dataDate)}）が過去にあります。先に開くと、履歴・計画・補正を引き継いで取り込めます。</span><button id="openSame">案件を開いて取り込む</button></div>`;
+    $("#openSame").onclick = async () => {
+      const f = mode === "csv" ? csvFile : null,
+        entered = ["dataDate", "encoding", "scope"].map((id) => [id, val(id)]);
+      if (!(await openCopy(found.id))) return;
+      acquire(app, mode, f);
+      // CSV は少し待ってから読むため、ここで戻した入力が使われる。
+      for (const [id, v] of entered) if (f) $("#" + id).value = v;
+    };
   }
   function refresh(updateStates = false) {
     try {
@@ -280,7 +364,7 @@ export function acquire(app, mode = "csv", file = null) {
             select(
               "state" + i,
               name || "状態なし",
-              labels,
+              statusChoices(name),
               statusOf(name, states),
             ),
           )

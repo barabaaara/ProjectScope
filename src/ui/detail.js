@@ -25,6 +25,24 @@ const text = (v) =>
         ? v.join("\n\n")
         : "該当なし"
       : v;
+/** ガントではモーダルとして開き、背後を薄いグレーで覆って操作を止める。 */
+function setModal(on) {
+  const box = $("#detail");
+  $("#scrim").hidden = !on;
+  // .workspace の inert は、狭い画面でメニューを開いた状態を表すため使わない。
+  for (const el of $$("#app > header,#navigation,#controls,#main,#ask"))
+    el.inert = on;
+  box.setAttribute("role", on ? "dialog" : "region");
+  box.setAttribute("aria-modal", String(on));
+}
+export function hideDetail() {
+  const box = $("#detail");
+  box.hidden = true;
+  box.onkeydown = document.onkeydown = null;
+  box.innerHTML = "";
+  delete box.dataset.task;
+  setModal(false);
+}
 export function detail(app, t, opener) {
   const { p, a } = app,
     box = $("#detail"),
@@ -59,7 +77,9 @@ export function detail(app, t, opener) {
       else row.removeAttribute("aria-current");
     });
   }
+  const modal = app.v.page === "gantt";
   highlight(t.taskId);
+  setModal(modal);
   box.hidden = false;
   box.innerHTML = `<div id="handle"></div><div class="head row"><strong>${esc(t.key)}</strong>${badge(t)}<span class="spacer"></span><button class="plain iconButton" id="prev" aria-label="前の課題" title="前の課題" ${idx <= 0 ? "disabled" : ""}>${icon("up")}</button><button class="plain iconButton" id="next" aria-label="次の課題" title="次の課題" ${idx < 0 || idx >= rows.length - 1 ? "disabled" : ""}>${icon("down")}</button><button class="plain iconButton" id="full"></button><button class="plain iconButton" id="closeDetail" aria-label="詳細を閉じる" title="詳細を閉じる">${icon("dismiss")}</button></div>
  <div class="detailBody"><h2>${esc(t.title)}</h2><p>${esc(t.rawStatus)} ・ ${labels[t.status]}　優先度 ${esc(dimension(t, "priority").join("・") || "未設定")}</p>
@@ -148,11 +168,24 @@ export function detail(app, t, opener) {
   box.scrollTop = 0;
   $("#closeDetail").onclick = () => {
     highlight(null);
-    box.hidden = true;
-    box.onkeydown = null;
-    box.innerHTML = "";
+    hideDetail();
     (opener || previous)?.focus({ preventScroll: true });
   };
+  $("#scrim").onclick = (e) => {
+    // 行をダブルクリックして開いたとき、2回目のクリックで閉じない。
+    if (e.detail > 1) return;
+    const edited = $$("input,textarea", box).some(
+      (x) => x.value !== x.defaultValue,
+    );
+    if (!edited || confirm("適用していない補正・メモを破棄して閉じますか？"))
+      $("#closeDetail").click();
+  };
+  // 詳細の文字を押した後など、フォーカスがどこにもない間も Esc で閉じる。
+  if (modal)
+    document.onkeydown = (e) => {
+      if (e.key === "Escape" && e.target === document.body)
+        $("#closeDetail").click();
+    };
   $("#prev").onclick = () => adjacent(-1);
   $("#next").onclick = () => adjacent(1);
   const updateSizeButton = () => {
@@ -173,7 +206,10 @@ export function detail(app, t, opener) {
     h.onpointermove = (ev) => {
       box.style.width = Math.max(360, innerWidth - ev.clientX) + "px";
     };
-    h.onpointerup = () => (h.onpointermove = null);
+    h.onpointerup = () => {
+      h.onpointermove = null;
+      app.resizeDetail(parseFloat(box.style.width));
+    };
   };
   box.onkeydown = (e) => {
     if (e.isComposing) return;

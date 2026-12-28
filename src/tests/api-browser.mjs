@@ -1,4 +1,4 @@
-import { launch, folder } from "./launch.mjs";
+import { acquire, launch, folder } from "./launch.mjs";
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -82,8 +82,7 @@ try {
       await page.fill("#secret", token);
       await page.click("#connect");
     };
-    await page.click("#import");
-    await page.click("[data-method=api]");
+    await acquire(page, "api");
     await connect();
     await page.selectOption("#apiProject", "1");
     await page.check("#apiDetails");
@@ -109,7 +108,8 @@ try {
       ).length,
       102,
     );
-    await page.click("#refresh");
+    // API で取得した案件は、API のタブから更新を始める。
+    await page.click("#acquire");
     await page.fill("#secret", token);
     await page.fill("#instance", "https://example.invalid/next");
     assert.equal(await page.inputValue("#secret"), "");

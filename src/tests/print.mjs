@@ -1,4 +1,4 @@
-import { launch, folder } from "./launch.mjs";
+import { acquire, launch, folder } from "./launch.mjs";
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
 const { page, browser, errors } = await launch();
@@ -21,7 +21,7 @@ try {
       ].join(","),
     ),
   ].join("\r\n");
-  await page.click("#import");
+  await acquire(page, "csv");
   await page.fill("#dataDate", "2026-12-08");
   await page.setInputFiles("#file", {
     name: "PJ.csv",
@@ -68,6 +68,44 @@ try {
       page.click("#generate"),
     ]);
     await dl.saveAs(resolve(folder, paper + ".xlsx"));
+  }
+  // イナズマ線は親を飛ばす。続く親で上下の折れ点が描画範囲の外に出ても、線は残る。
+  const task = (key, parent) =>
+    [key, key, "処理中", "2026-12-01", "2026-12-14", 30, parent].join();
+  await acquire(page, "csv");
+  await page.fill("#dataDate", "2026-12-08");
+  await page.fill("#key", "LINE");
+  await page.setInputFiles("#file", {
+    name: "LINE.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      [
+        "キー,件名,状態,開始日,期限日,進捗率,親課題",
+        task("L-000", ""),
+        ...Array.from({ length: 90 }, (_, i) =>
+          task(
+            "L-" + String(i + 1).padStart(3, "0"),
+            i ? "L-" + String(i).padStart(3, "0") : "",
+          ),
+        ),
+      ].join("\r\n"),
+    ),
+  });
+  await page.click("#apply");
+  await page.click("#gantt");
+  const lines = page.locator('#body path[stroke-width="2"]'),
+    points = page.locator("#body circle");
+  for (const [row, count] of [
+    [0, 2],
+    [40, 1],
+    [90, 1],
+  ]) {
+    await page
+      .locator(".grid")
+      .evaluate((e, top) => (e.scrollTop = top), row * 32);
+    await page.locator(`[data-index="${row}"]`).waitFor();
+    assert.equal(await lines.count(), 1);
+    assert.equal(await points.count(), count);
   }
   assert.deepEqual(errors, []);
 } finally {

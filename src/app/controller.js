@@ -1,6 +1,7 @@
 import { logo, welcomeGraphic } from "../ui/brand.js";
 import {
   $,
+  $$,
   esc,
   icon,
   select,
@@ -14,25 +15,26 @@ import {
 } from "../ui/utils.js";
 import { acquire } from "../ui/acquire.js";
 import { dashboard, dispose } from "../ui/dashboard.js";
-import { detail } from "../ui/detail.js";
+import { detail, hideDetail } from "../ui/detail.js";
 import { settings, filters } from "../ui/settings.js";
-import { grid, columnDefaults, disposeGrid } from "../ui/grid.js";
+import {
+  filterButtons,
+  bindFilters,
+  closeFilterMenu,
+} from "../ui/filter-menu.js";
+import { grid, disposeGrid } from "../ui/grid.js";
+import { columnDefaults } from "../ui/columns.js";
 import { exportDialog } from "../ui/export.js";
 import { analyze } from "../domain/analysis.js";
-import { ordered, detailMatch } from "../domain/rows.js";
+import { ordered, detailMatch, extracts } from "../domain/rows.js";
+import { pages, capture, restore, projectKey } from "../domain/preferences.js";
+import * as preferences from "./preferences.js";
+import * as projects from "./projects.js";
 import { addDays, day } from "../domain/schedule.js";
-import { labels } from "../import/normalize.js";
 import { serializeProject } from "../output/project.js";
 import { download } from "../io/files.js";
 import { validate } from "../domain/project.js";
 
-const pages = {
-  home: "ダッシュボード",
-  gantt: "ガントチャート",
-  list: "チケット一覧",
-  graph: "分析",
-  users: "要員試算",
-};
 const app = {
   p: null,
   a: null,
@@ -46,7 +48,24 @@ const app = {
   selectSnapshot,
   detail: (t, opener) => detail(app, t, opener),
   drill,
+  resizeDetail(width) {
+    if (width) shell.detailWidth = width;
+    remember();
+  },
+  preferences: {
+    info: preferences.info,
+    resume: preferences.resume,
+    reset: resetView,
+  },
+  projects: {
+    list: projects.list,
+    read: projects.read,
+    remove: projects.remove,
+    newer: projects.newer,
+  },
 };
+// 案件を切り替えても変わらない、画面の枠の設定。
+const shell = { navigation: undefined, detailWidth: undefined };
 const button = (id, k, label, cls = "plain") =>
   `<button id="${id}" class="${cls}" title="${label}" aria-label="${label}">${icon(k)}<span>${label}</span></button>`;
 $("#app").innerHTML = `
@@ -55,9 +74,7 @@ $("#app").innerHTML = `
    <div class="brand">${logo}<b>ProjectScope</b></div>
    <div id="project"></div><div class="spacer"></div>
    <div class="commands">
-     ${button("open", "open", "案件を開く")}
-     ${button("import", "import", "取込")}
-     ${button("refresh", "refresh", "更新")}
+     ${button("acquire", "import", "データ取得")}
      ${button("save", "save", "保存")}
      ${button("excel", "excel", "Excel 出力", "primary")}
    </div>
@@ -72,6 +89,9 @@ $("#app").innerHTML = `
    ${button("settings", "settings", "計画・設定")}
  </nav>
  <div class="workspace"><div id="controls"></div><main id="main"></main></div>
+ <div id="filterMenu" role="dialog" tabindex="-1" hidden></div>
+ <div id="ask" role="region" aria-label="表示設定の保存" hidden></div>
+ <div id="scrim" hidden></div>
  <div id="detail" role="region" aria-label="チケット詳細" hidden></div>
  <dialog id="dialog" aria-labelledby="dialogTitle"></dialog>
  <div id="toast" role="status"></div>`;
@@ -82,9 +102,17 @@ function setNavigation(expanded) {
   $("#app").classList.toggle("compact", !expanded);
   $(".workspace").inert = !!app.p && mobile.matches && expanded;
 }
-setNavigation(!narrow.matches);
-narrow.onchange = () => setNavigation(!narrow.matches);
-mobile.onchange = () => setNavigation(!narrow.matches);
+const fitNavigation = () =>
+  setNavigation(!narrow.matches && shell.navigation !== false);
+function fitShell() {
+  const { navigation, detailWidth } = preferences.common();
+  Object.assign(shell, { navigation, detailWidth });
+  $("#detail").style.width = detailWidth ? detailWidth + "px" : "";
+  fitNavigation();
+}
+fitNavigation();
+narrow.onchange = fitNavigation;
+mobile.onchange = fitNavigation;
 $("#app").addEventListener("keydown", (event) => {
   if (event.key === "Escape" && $(".workspace").inert && !$("#dialog").open) {
     setNavigation(false);
@@ -103,10 +131,10 @@ function welcome() {
        <small>UTF-8・CP932 に対応</small>
      </button>
      <div class="alternatives">
-       <button id="startJson">${icon("folderColor")}<span><strong>案件を開く</strong><small>保存した JSON から作業を再開</small></span>${icon("right")}</button>
+       <button id="startJson">${icon("folderColor")}<span><strong>案件を開く</strong><small>過去の案件や JSON から作業を再開</small></span>${icon("right")}</button>
        <button id="startApi">${icon("linkColor")}<span><strong>API 接続</strong><small>サービスから課題を直接取得</small></span>${icon("right")}</button>
      </div>
-     <p class="quiet">${icon("shield")}CSV・JSON の処理と Excel 出力は、この PC 内で完結します。</p>
+     <p class="quiet">${icon("shield")}<span>CSV・JSON の処理と Excel 出力は、この PC 内で完結します。<br>開いた案件はブラウザ内に控えを残し、次回の起動時に自動で表示します。</span></p>
      <input id="quickCsv" hidden type="file" accept=".csv">
    </div>`;
   const drop = $("#startCsv");
@@ -144,6 +172,7 @@ function save() {
     app.dirty = !confirm(
       "ダウンロードを開始しました。保存先でファイルを確認できましたか？",
     );
+    if (!app.dirty) projects.exported();
     header();
     return !app.dirty;
   } catch (e) {
@@ -151,8 +180,10 @@ function save() {
     return false;
   }
 }
-function proceed() {
-  if (!app.dirty) return true;
+/** @param {boolean} discard 控えも消すとき */
+function proceed(discard = false) {
+  // 控えに残っていれば、案件を切り替えても変更は失われない。
+  if (!app.dirty || (!discard && projects.safe())) return true;
   if (
     confirm(
       "未保存の変更があります。先に保存しますか？\nキャンセルで破棄するか選べます。",
@@ -165,15 +196,19 @@ function erase() {
   if (
     confirm(
       app.p.project.name +
-        " の案件・履歴・補正をメモリから消去しますか？ 保存済みの外部ファイルは残ります。",
+        " の案件・履歴・補正を、画面とブラウザ内の控えから消去しますか？ 保存済みの JSON・Excel ファイルは残ります。",
     ) &&
-    proceed()
+    proceed(true)
   ) {
     $("#dialog").close();
+    projects
+      .remove(app.p.project.projectId)
+      .catch(() => notice("ブラウザ内の控えを消去できませんでした", true));
     app.p = app.a = app.v = null;
     app.rows = [];
     app.dirty = false;
     cache = null;
+    preferences.forget();
     render();
   }
 }
@@ -187,8 +222,8 @@ function initial(p, a) {
   const from = addDays(first < a.date ? first : a.date, -3),
     to = addDays(last > a.date ? last : a.date, 5);
   const span = day(to) - day(from);
-  return {
-    page: "home",
+  const view = {
+    page: "graph",
     tab: "progress",
     snapshotId: p.active.snapshotId,
     settingsId: p.active.settingsId,
@@ -196,6 +231,7 @@ function initial(p, a) {
     scope: {},
     status: "",
     keyword: "",
+    filters: {},
     ids: null,
     group: "",
     collapsed: new Set(),
@@ -217,8 +253,28 @@ function initial(p, a) {
     series: "progress",
     interval: "day",
   };
+  return restore(
+    view,
+    preferences.common(),
+    preferences.project(projectKey(p.project)),
+  );
 }
-function replace(next, dirty, switching) {
+function remember() {
+  if (app.p)
+    preferences.update(projectKey(app.p.project), capture(app.v, shell));
+}
+function resetView() {
+  const { page, tab, snapshotId, settingsId, planId } = app.v;
+  preferences.reset(projectKey(app.p.project));
+  app.v = {
+    ...initial(app.p, app.a),
+    ...{ page, tab, snapshotId, settingsId, planId },
+  };
+  fitShell();
+  render();
+}
+/** @param {any} [entry] 控えから開いたときの見出し */
+function replace(next, dirty, switching, entry) {
   try {
     validate({ ...next, savedAt: new Date().toISOString() });
     const a = analyze(next);
@@ -232,6 +288,7 @@ function replace(next, dirty, switching) {
     )
       Object.assign(v, {
         scope: app.v.scope,
+        filters: app.v.filters,
         page: app.v.page,
         tab: app.v.tab,
         columns: app.v.columns,
@@ -241,8 +298,11 @@ function replace(next, dirty, switching) {
     app.dirty = dirty;
     app.v = v;
     cache = null;
+    preferences.forget();
     $("#dialog").close();
     render();
+    if (entry) projects.opened(entry);
+    else projects.keep(next, dirty, newProject);
     if (newProject) {
       $(".workspace").scrollTop = 0;
       $("#main").scrollTop = 0;
@@ -256,6 +316,7 @@ function change(next) {
   app.dirty = true;
   Object.assign(app.v, { ...next.active, trial: null, ids: null });
   render();
+  projects.keep(next, true, false);
 }
 function selectSnapshot(id) {
   const { v, p } = app,
@@ -277,6 +338,7 @@ function drill(tasks, label) {
     tab: v.tab,
     status: v.status,
     keyword: v.keyword,
+    filters: v.filters,
     scroll: $("#main").scrollTop,
     workspaceScroll: $(".workspace").scrollTop,
   };
@@ -291,6 +353,7 @@ function drill(tasks, label) {
     page: "list",
     status: "",
     keyword: "",
+    filters: {},
     collapsed: new Set(),
   });
   render();
@@ -299,12 +362,17 @@ function drill(tasks, label) {
 }
 function header() {
   const { p, a } = app;
+  const unsaved = !app.dirty
+    ? ""
+    : projects.safe()
+      ? '<small class="dirty" title="変更はブラウザ内の控えに保存済みです。JSON にはまだ保存していません">JSON 未保存</small>'
+      : '<small class="dirty">未保存</small>';
   $("#app").classList.toggle("start", !p);
   $("#project").innerHTML = p
-    ? `<div><b title="${esc(p.project.name)}">${esc(p.project.name)}</b>${app.dirty ? '<small class="dirty">未保存</small>' : ""}</div><small>${esc((p.project.source.service === "backlog" ? "Backlog" : "Redmine") + " ・ " + a.snap.origin.toUpperCase() + "　取得 " + dateTime(a.snap.observedAt, a.c.timeZone))}</small>`
+    ? `<div><b title="${esc(p.project.name)}">${esc(p.project.name)}</b>${unsaved}</div><small>${esc((p.project.source.service === "backlog" ? "Backlog" : "Redmine") + " ・ " + a.snap.origin.toUpperCase() + "　取得 " + dateTime(a.snap.observedAt, a.c.timeZone))}</small>`
     : "";
-  for (const id of ["menu", "navigation", "refresh", "save", "excel"])
-    $("#" + id).hidden = !p;
+  // 初期画面には取得方法ごとの入口があるため、ヘッダーの操作は出さない。
+  for (const el of $$("#menu,#navigation,.commands")) el.hidden = !p;
   if (!p) $(".workspace").inert = false;
 }
 function controls() {
@@ -319,7 +387,7 @@ function controls() {
     `<div class="row barTop"><div class="row pageTitle"><h1>${pages[v.page]}</h1><span class="counts">分析 ${a.population} 件　完了 ${pct(a.m.completion)} ${a.m.partial ? "・部分集計" : ""}</span></div><div class="row scope">
  ${input("asOf", "基準日", a.date, "date")}${select("plan", "比較計画", planOptions(p), v.planId)}
  <button id="versions">${icon("history")}観測・設定版</button><button id="filters" class="${active ? "active" : ""}">${icon("filter")}分析条件${active ? "あり" : ""}</button></div></div>
- ${detail ? `<div class="row sub">${v.ids ? '<button id="back">' + icon("back") + esc(v.focusLabel) + " を解除</button>" : ""}<b>表示 ${app.rows.filter((r) => r.task).length} 件</b>${select("stateFilter", "明細のみ", { "": "全状態", open: "未完了", ...labels, alert: "警告", late: "期限超過", none: "未割当", undated: "日程なし", check: "要確認" }, v.status)}<div class="search">${icon("search")}<input id="search" type="search" aria-label="検索" placeholder="番号・件名・担当者を検索" value="${esc(v.keyword)}"></div><button class="plain" id="clearDetail">解除</button></div>` : ""}`;
+ ${detail ? `<div class="row sub">${v.ids ? '<button id="back">' + icon("back") + esc(v.focusLabel) + " を解除</button>" : ""}${filterButtons(v)}${select("stateFilter", "抽出", extracts, v.status)}<div class="search">${icon("search")}<input id="search" type="search" aria-label="検索" placeholder="番号・件名・担当者を検索" value="${esc(v.keyword)}"></div><b>表示 ${app.rows.filter((r) => r.task).length} 件</b></div>` : ""}`;
   $("#filters").onclick = () => filters(app);
   $("#asOf").onchange = () => {
     const id = p.dailySelection[val("asOf")];
@@ -360,7 +428,8 @@ function controls() {
       render();
     };
   };
-  if (!detail) return;
+  if (!detail) return closeFilterMenu();
+  bindFilters(app);
   $("#stateFilter").onchange = () => {
     v.status = val("stateFilter");
     render();
@@ -372,10 +441,6 @@ function controls() {
     render();
     $("#search").focus();
     $("#search").setSelectionRange(pos, pos);
-  };
-  $("#clearDetail").onclick = () => {
-    Object.assign(v, { ids: null, status: "", keyword: "" });
-    render();
   };
   if ($("#back"))
     $("#back").onclick = () => {
@@ -394,10 +459,7 @@ function render() {
     v.positions[el.dataset.page] = { top: el.scrollTop, left: el.scrollLeft };
   dispose();
   disposeGrid();
-  $("#detail").hidden = true;
-  delete $("#detail").dataset.task;
-  $("#detail").innerHTML = "";
-  $("#detail").onkeydown = null;
+  hideDetail();
   $("#main").className =
     v && ["list", "gantt"].includes(v.page) ? "tabular" : "";
   for (const k of Object.keys(pages)) {
@@ -407,6 +469,7 @@ function render() {
   if (!p) {
     header();
     $("#controls").innerHTML = "";
+    closeFilterMenu();
     welcome();
     return;
   }
@@ -431,6 +494,7 @@ function render() {
     grid(app, v.page === "gantt");
     $(".grid").dataset.page = v.page;
   } else dashboard(app);
+  remember();
 }
 function dispatch(k) {
   const { p, v } = app;
@@ -438,17 +502,15 @@ function dispatch(k) {
     if ($(".workspace").inert) $("#menu").focus();
     setNavigation(false);
   }
-  if (k === "open" || k === "import" || k === "refresh")
-    return acquire(
-      app,
-      k === "open"
-        ? "json"
-        : k === "refresh"
-          ? p.snapshots.at(-1).origin
-          : "csv",
-    );
+  // 続けて更新できるよう、前回と同じ取得方法のタブから始める。
+  if (k === "acquire") return acquire(app, p.snapshots.at(-1).origin);
   if (k === "menu") {
-    setNavigation($("#app").classList.contains("compact"));
+    const expanded = $("#app").classList.contains("compact");
+    setNavigation(expanded);
+    if (!narrow.matches) {
+      shell.navigation = expanded;
+      remember();
+    }
     if ($(".workspace").inert) $("#navigation [aria-current]")?.focus();
     return;
   }
@@ -462,8 +524,6 @@ function dispatch(k) {
     );
   if (k in pages) {
     v.page = k;
-    if (k === "users") v.tab = "people";
-    if (k === "graph" && v.tab === "people") v.tab = "progress";
     render();
     $("#main").scrollTop = 0;
     $(".workspace").scrollTop = 0;
@@ -472,9 +532,7 @@ function dispatch(k) {
 }
 for (const id of [
   ...Object.keys(pages),
-  "open",
-  "import",
-  "refresh",
+  "acquire",
   "menu",
   "save",
   "settings",
@@ -482,8 +540,9 @@ for (const id of [
   "license",
 ])
   $("#" + id).onclick = () => dispatch(id);
+projects.watch(header);
 window.addEventListener("beforeunload", (e) => {
-  if (app.dirty) {
+  if (app.dirty && !projects.kept()) {
     e.preventDefault();
     e.returnValue = true;
   }
@@ -492,7 +551,42 @@ document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => {
   e.preventDefault();
   const f = e.dataTransfer.files[0];
-  if (!f || $("#dialog").open) return;
+  if (!f || $("#dialog").open || $("#app").inert) return;
   acquire(app, /\.json$/i.test(f.name) ? "json" : "csv", f);
 };
-render();
+/** 表示設定を読んでから、前回の案件を開く。なければ初期画面を出す。 */
+async function boot() {
+  header();
+  $("#main").innerHTML =
+    '<p class="booting" role="status">前回の案件を読み込んでいます</p>';
+  // 読み込み中に始めた操作を、後から自動表示で上書きしない。
+  $("#app").inert = true;
+  const failed = () =>
+    notice(
+      "前回の案件をブラウザ内の控えから開けませんでした。「案件を開く」から選んでください",
+      true,
+    );
+  // 保存領域から応答がなくても、操作できない画面のままにしない。
+  const limit = (reading) =>
+    Promise.race([
+      reading,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(Error("timeout")), 5000),
+      ),
+    ]);
+  const [copy] = await Promise.all([
+    limit(projects.last()).catch(failed),
+    limit(preferences.load()).catch(() => {}),
+  ]);
+  $("#app").inert = false;
+  fitShell();
+  if (!copy) return render();
+  try {
+    replace(copy.project, copy.entry.dirty, false, copy.entry);
+  } catch {
+    app.p = app.a = app.v = null;
+    failed();
+    render();
+  }
+}
+boot();

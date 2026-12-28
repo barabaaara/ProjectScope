@@ -145,17 +145,28 @@ export function axis(from, to, unit = "day") {
 export function buildTimeline(rows, scale, asOf) {
   const range = (s, d) =>
     s && d && s <= d ? [scale.x(day(s)), scale.x(day(d) + 1)] : null;
+  // イナズマ線をつなぐ、上側の折れ点の行番号。親は飛ばし、見出しと折れ点のない子で切る。
+  let above = null;
   return rows.map((row, i) => {
-    const t = row.task;
+    const t = row.task,
+      prev = above;
+    if (!t?.isParent) above = t && t.line.point != null ? i : null;
     if (!t) return { ...row, i, point: null };
+    const span = t.span || {
+      start: t.start,
+      due: t.due,
+      end: t.currentLine.end,
+    };
     return {
       ...row,
       i,
       point: scale.x(t.line.point),
-      bar: range(t.start, t.due),
+      prev,
+      parent: t.isParent,
+      bar: range(span.start, span.due),
       base: range(t.original?.start, t.original?.due),
       planBar: range(t.plan?.start, t.plan?.due),
-      end: scale.x(t.currentLine.end),
+      end: scale.x(span.end),
       forecast: t.finish ? range(addDays(asOf, 1), t.finish) : null,
     };
   });

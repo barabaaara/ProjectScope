@@ -48,7 +48,7 @@ if /i not "%~1"=="test-all" exit /b 0
 
 set "PLAYWRIGHT_BROWSERS_PATH=%CD%\artifacts\browsers"
 node node_modules\playwright\cli.js install chromium --no-shell || exit /b 1
-for %%T in (browser layout-test api-test bench print-test) do (
+for %%T in (browser projects-test layout-test api-test bench print-test) do (
     call npm.cmd run %%T || exit /b 1
 )
 exit /b 0

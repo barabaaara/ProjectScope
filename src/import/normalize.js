@@ -32,12 +32,29 @@ export const statusDefault = {
   対応不要: "excluded",
   対象外: "excluded",
 };
-export const statusOf = (s, map = {}) =>
-  Object.hasOwn(map, s)
-    ? map[s]
-    : Object.hasOwn(statusDefault, s.toLowerCase())
-      ? statusDefault[s.toLowerCase()]
-      : "unknown";
+const percent = /\(?\s*(\d+(?:\.\d+)?)\s*%\s*\)?/;
+/** 状態名を共通の判定に対応付ける。運用で追加した状態も、集計から外さない。 */
+export function statusOf(s, map = {}) {
+  // 以前の版は、対応の分からない状態に「未分類」を書き込んでいた。割り当てなしとみなす。
+  if (Object.hasOwn(map, s) && map[s] !== "unknown") return map[s];
+  // 「処理中 (20%)」は「処理中」と同じに扱う。
+  const name = s.normalize("NFKC").replace(percent, " ").trim().toLowerCase();
+  if (Object.hasOwn(statusDefault, name)) return statusDefault[name];
+  // 完了・対象外と分からない状態は、終わっていない作業とする。空欄と番号だけの値は判断しない。
+  return /^\d*$/.test(s.trim()) ? "unknown" : "active";
+}
+/** 状態名のある課題は必ず判定できるため、選択肢に「未分類」を出さない。 */
+export const statusChoices = (s) =>
+  Object.fromEntries(
+    Object.entries(labels).filter(
+      ([k]) => k !== "unknown" || statusOf(s) === "unknown",
+    ),
+  );
+/** 状態別の換算率（1万分率）。指定がなければ、状態名に書かれた進捗率を使う。 */
+export const rateOf = (s, rates = {}) =>
+  (Object.hasOwn(rates, s) ? rates[s] : null) ??
+  bp(s.normalize("NFKC").match(percent)?.[1]);
+export const unclassified = "状態未分類";
 export const dimensions = {
   system: "システム",
   team: "チーム",
@@ -207,7 +224,7 @@ export function normalize(raw, options, choices = {}) {
       },
       events: r.events || [],
     };
-    if (status === "unknown") issues.push("状態未分類");
+    if (status === "unknown") issues.push(unclassified);
     for (const k of Object.keys(dimensions))
       if (k !== "assigneeId") t.dimensions[k] = split(r[k]);
     for (const k of [

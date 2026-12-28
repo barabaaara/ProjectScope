@@ -1,4 +1,5 @@
 import { dimension } from "./analysis.js";
+import { labels } from "../import/normalize.js";
 const compare = new Intl.Collator("ja", { numeric: true });
 export const orderFields = {
   key: "課題番号",
@@ -19,11 +20,85 @@ export const orderFields = {
   milestone: "マイルストーン",
   finish: "予測",
 };
+/** 表示中の列の並びを保ち、残りの列を標準の並びで直前に当たる列の後ろへ挟む。 */
+export function arrangeColumns(shown) {
+  const list = [...shown];
+  Object.keys(orderFields).forEach((k, i, all) => {
+    if (!list.includes(k)) list.splice(list.indexOf(all[i - 1]) + 1, 0, k);
+  });
+  return list;
+}
+export const groups = {
+  "": "グループなし",
+  system: "システム",
+  phase: "工程",
+  assigneeId: "担当者",
+};
+export const extracts = {
+  "": "指定なし",
+  open: "未完了",
+  late: "期限超過",
+  alert: "警告あり",
+  undated: "日程なし",
+  check: "要確認",
+  unknown: labels.unknown,
+};
 export function displayValue(t, k) {
   return t[k] ?? dimension(t, k).join("・");
 }
+// 状態は共通判定ではなく、取得元に登録された名称で絞り込む。
+export const filterFields = {
+  type: "種別",
+  rawStatus: "状態",
+  category: "カテゴリー",
+  assigneeId: "担当者",
+};
+/** 状態の選択肢「完了以外」。あとから増えた状態も含むよう、名称を並べず条件として持つ。 */
+export const notDone = "!done";
+export const filterName = (v) => (v === notDone ? "完了以外" : v || "未設定");
+const filterValues = (t, k) =>
+  k === "rawStatus" ? (t.rawStatus ? [t.rawStatus] : []) : dimension(t, k);
+/** 選択肢と、ほかの条件を適用した後の件数。空文字は未設定を表す。 */
+export function filterOptions(tasks, f, k) {
+  const counts = new Map((f.filters?.[k] || []).map((v) => [v, 0])),
+    order = new Map(),
+    others = { ...f, filters: { ...f.filters, [k]: [] } };
+  if (k === "rawStatus") counts.set(notDone, 0);
+  for (const t of tasks) {
+    const values = filterValues(t, k),
+      hit = detailMatch(t, others) ? 1 : 0;
+    for (const v of values.length ? values : [""])
+      counts.set(v, (counts.get(v) || 0) + hit);
+    if (k === "rawStatus") {
+      order.set(t.rawStatus, Object.keys(labels).indexOf(t.status));
+      if (t.status !== "done") counts.set(notDone, counts.get(notDone) + hit);
+    }
+  }
+  return [...counts]
+    .map(([value, count]) => ({ value, count }))
+    .sort(
+      (a, b) =>
+        Number(b.value === notDone) - Number(a.value === notDone) ||
+        Number(!!a.value) - Number(!!b.value) ||
+        (order.get(a.value) ?? 0) - (order.get(b.value) ?? 0) ||
+        compare.compare(a.value, b.value),
+    );
+}
+export const filterText = (filters) =>
+  Object.entries(filterFields)
+    .filter(([k]) => filters?.[k]?.length)
+    .map(([k, name]) => name + "=" + filters[k].map(filterName).join("・"))
+    .join(" ");
 export function detailMatch(t, f) {
   if (f.ids && !f.ids.has(t.taskId)) return false;
+  for (const [k, selected] of Object.entries(f.filters || {})) {
+    if (!selected.length) continue;
+    if (k === "rawStatus" && t.status !== "done" && selected.includes(notDone))
+      continue;
+    const values = filterValues(t, k);
+    if (!selected.some((v) => (v ? values.includes(v) : !values.length)))
+      return false;
+  }
   if (
     f.keyword &&
     ![

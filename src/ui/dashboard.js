@@ -230,8 +230,7 @@ function peopleTable(load) {
 export function dashboard(app) {
   const { v, p, a } = app,
     { m, load, c, date, current } = a,
-    home = v.page === "home",
-    page = home ? "home" : v.tab;
+    page = v.tab;
   const cards = [],
     callbacks = [],
     bindings = [];
@@ -245,7 +244,7 @@ export function dashboard(app) {
     "</div>";
   const prev = comparison(p, a, v.compare);
   const reasons = `<p class="hint">${icon("info")}<span>EVM ${m.ready.length} / ${a.population} 件 ${m.partial ? "（部分集計・参考値）" : ""}　実績工数あり ${m.ready.filter((t) => t.actualSec != null).length} 件　計画 ${c.modes.planned === "due" ? "期限一括" : "営業日均等"}　未分類 ${m.set.filter((t) => t.status === "unknown").length} 件　未観測・対象外等 ${a.absent.length} 件<br>— は対象なし・必要項目不足または分母ゼロ。${esc(load.reason)}　${c.calendar.holidays?.length ? "" : "祝日未登録"}　${esc(a.snap.completeness === "complete" ? "" : a.snap.completeness)}</span></p>`;
-  if (home || page === "progress" || page === "evm") {
+  if (page === "progress" || page === "evm") {
     cards.push(
       kpis([
         ["予定進捗", m.ready, pct(m.planned)],
@@ -293,9 +292,9 @@ export function dashboard(app) {
         `<details><summary>算出できない項目と根拠を確認（${unavailable.length + a.absent.length}件）</summary>${drill("入力不足", unavailable, unavailable.length + " 件")}${table(["課題", "未判定の理由"], [...unavailable.slice(0, 100).map((t) => [t.key, [t.plan.estimateSec == null ? "予定工数" : "", t.line.planned == null ? "日程・営業日" : "", t.r == null ? "進捗率" : "", t.actualSec == null ? "実績工数" : ""].filter(Boolean).join("、") + " 不足"]), ...a.absent.slice(0, 100).map((t) => [t.key, "計画に存在・今回未観測または独立作業外"])])}各区分先頭100件まで。入力不足の全件は明細で確認できます。</details>`,
       );
     }
-    if (home || page === "progress") {
+    if (page === "progress") {
       cards.push(
-        `<div class="split">${panel("進捗の内訳　" + m.done.length + " / " + a.population + " 件完了", chart("breakdown"))}${panel("確認が必要な課題", riskList(home ? 6 : 12))}</div>`,
+        `<div class="split">${panel("進捗の内訳　" + m.done.length + " / " + a.population + " 件完了", chart("breakdown"))}${panel("確認が必要な課題", riskList(12))}</div>`,
       );
       callbacks.push(() => {
         const data = Object.entries(labels).filter(([k]) => k !== "excluded");
@@ -847,24 +846,19 @@ export function dashboard(app) {
     });
   }
   $("#main").innerHTML =
-    (home
-      ? ""
-      : `<div class="tabs" id="analysisTabs" role="tablist" aria-label="分析の種類">${Object.entries(
-          tabs,
-        )
-          .map(
-            ([k, x]) =>
-              `<button id="tab-${k}" aria-controls="analysisPanel" data-tab="${k}" class="${v.tab === k ? "active" : ""}">${x}</button>`,
-          )
-          .join("")}</div>`) +
-    (home
-      ? cards.join("")
-      : `<div id="analysisPanel" role="tabpanel" aria-labelledby="tab-${v.tab}">${cards.join("")}</div>`);
-  if (!home)
-    bindTabs($("#analysisTabs"), (b) => {
-      v.tab = b.dataset.tab;
-      app.render();
-    });
+    `<div class="tabs" id="analysisTabs" role="tablist" aria-label="分析の種類">${Object.entries(
+      tabs,
+    )
+      .map(
+        ([k, x]) =>
+          `<button id="tab-${k}" aria-controls="analysisPanel" data-tab="${k}" class="${v.tab === k ? "active" : ""}">${x}</button>`,
+      )
+      .join("")}</div>` +
+    `<div id="analysisPanel" role="tabpanel" aria-labelledby="tab-${v.tab}">${cards.join("")}</div>`;
+  bindTabs($("#analysisTabs"), (b) => {
+    v.tab = b.dataset.tab;
+    app.render();
+  });
   $$("[data-drill]").forEach((b) => (b.onclick = bindings[+b.dataset.drill]));
   $$(".riskRow[data-task]").forEach(
     (b) => (b.onclick = () => app.detail(a.index.get(b.dataset.task), b)),
